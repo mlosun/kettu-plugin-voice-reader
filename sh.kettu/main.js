@@ -56,6 +56,7 @@ const TEXT = {
   en: {
     scope: 'AI read aloud',
     speaking: 'Reading aloud',
+    stopReading: 'Stop reading aloud',
     stop: 'Click to stop',
     waiting: '{count} more queued',
     chunk: 'Part {index}/{total}',
@@ -63,7 +64,7 @@ const TEXT = {
     empty: 'There is nothing to read aloud here.',
     nothing: 'Nothing is being read aloud',
     stopped: 'Stopped reading aloud',
-    started: 'Reading aloud',
+    startedHint: 'Reading aloud. Click the speaker again or the Stop button below to stop.',
     trying: 'Playing a sample',
     noKey: 'No MiMo API key yet. Add one in the plugin settings.',
     badKey: 'MiMo rejected the API key. Check it in the plugin settings.',
@@ -103,6 +104,7 @@ const TEXT = {
   'zh-CN': {
     scope: 'AI 朗读',
     speaking: '正在朗读',
+    stopReading: '停止朗读',
     stop: '点击停止',
     waiting: '还有 {count} 条待朗读',
     chunk: '第 {index}/{total} 段',
@@ -110,7 +112,7 @@ const TEXT = {
     empty: '这里没有可以朗读的文字。',
     nothing: '当前没有在朗读',
     stopped: '已停止朗读',
-    started: '开始朗读',
+    startedHint: '开始朗读；再点一次喇叭，或点下方「停止朗读」即可停止。',
     trying: '正在试听',
     noKey: '还没填 MiMo API Key，请到插件设置里填上。',
     badKey: 'MiMo API Key 无效，请到插件设置里检查。',
@@ -604,12 +606,14 @@ async function show() {
     return
   }
   const details = []
+  if (playingJob.about) details.push(playingJob.about)
+  details.push(say('speaking'))
   if (playingJob.chunkLabel) details.push(playingJob.chunkLabel)
   if (waiting.length > 0) details.push(say('waiting', { count: waiting.length }))
   details.push(say('stop'))
   /** @type {SlotItem} */
   const item = {
-    text: (playingJob.about || say('speaking')).slice(0, 80),
+    text: say('stopReading').slice(0, 80),
     detail: details.join(' · ').slice(0, 200),
     tone: 'info',
   }
@@ -1042,7 +1046,7 @@ kettu.on('slot.run', async (request) => {
   const engine = await engineOf()
   if (engine === 'mimo' && !(await hasKey())) return { error: say('noKey') }
   void startJob({ text, about: '' })
-  return { notice: say('started') }
+  return { notice: say('startedHint') }
 })
 
 kettu.on('action.run', async ({ action, locale }) => {
@@ -1051,12 +1055,57 @@ kettu.on('action.run', async ({ action, locale }) => {
   return { notice: say((await stop()) ? 'stopped' : 'nothing') }
 })
 
+/**
+ * 暂存每个会话当前的流式输出，按 entry 拼接；tool 之后的 reply 才是最终回复。
+ * @type {Map<string, { entries: Map<string, string>, trailing: string[] }>}
+ */
+const capturedReplies = new Map()
+
+/**
+ * 记录 session.output 的 reply 分片，忽略思考过程（thinking）与工具输出（tool）。
+ * @param {{ sessionId: string, chunks: import('../index').SessionOutputChunk[] }} event
+ */
+function captureOutput({ sessionId, chunks }) {
+  let captured = capturedReplies.get(sessionId)
+  if (!captured) {
+    captured = { entries: new Map(), trailing: [] }
+    capturedReplies.set(sessionId, captured)
+  }
+  for (const chunk of chunks) {
+    if (chunk.kind !== 'reply') {
+      // 思考不打断同一段最终回复；工具步骤之后才开始的 reply 才是最终回复
+      if (chunk.kind === 'tool') captured.trailing = []
+      continue
+    }
+    const prior = captured.entries.get(chunk.entry)
+    const text = chunk.replace === true || prior === undefined ? chunk.text : prior + chunk.text
+    captured.entries.set(chunk.entry, text)
+    if (!captured.trailing.includes(chunk.entry)) captured.trailing.push(chunk.entry)
+  }
+}
+
+/**
+ * 取走并清空某会话的最终回复文本（多个连续 reply entry 用空行拼接）。
+ * @param {string} sessionId
+ * @returns {string}
+ */
+function takeCapturedReply(sessionId) {
+  const captured = capturedReplies.get(sessionId)
+  if (!captured) return ''
+  capturedReplies.delete(sessionId)
+  return captured.trailing
+    .map((entry) => captured.entries.get(entry) ?? '')
+    .filter((text) => text !== '')
+    .join('\n\n')
+}
+
+kettu.on('session.output', captureOutput)
+
 kettu.on('session.turnEnded', async ({ session, outcome }) => {
+  const reply = takeCapturedReply(session.id)
   if (outcome !== 'end_turn' || session.parentId || session.archived) return
   if (!(await kettu.call('settings.get', 'auto'))) return
-  const { turns } = await kettu.call('sessions.read', { id: session.id, limit: 1 })
-  const last = turns[turns.length - 1]
-  const { text, code } = readable(last?.assistant ?? '')
+  const { text, code } = readable(reply)
   if (!text && !code) return
   const say = words(await localeOf())
   const engine = await engineOf()

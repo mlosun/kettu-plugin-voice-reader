@@ -231,6 +231,7 @@ async function waitForStatusCleared(h) {
 }
 
 const MESSAGE = { slot: 'message.action', id: 'read', locale: 'zh-CN' }
+const STARTED_NOTICE = '开始朗读；再点一次喇叭，或点下方「停止朗读」即可停止。'
 
 // ---------- 纯函数 ----------
 
@@ -372,7 +373,7 @@ test('slot.run 消息按钮：请求 MiMo 流式接口、拼 WAV 播放、更新
   h.pushResponse({ status: 200, text: makeSse([[1, 2, 3, 4], [5, 6]]) })
 
   const result = await h.emit('slot.run', { ...MESSAGE, text: '**你好**世界' })
-  assert.deepEqual(result, { notice: '开始朗读' })
+  assert.deepEqual(result, { notice: STARTED_NOTICE })
 
   const process = await waitForProcess(h, 0)
   assert.equal(process.command, '/bin/sh')
@@ -398,7 +399,8 @@ test('slot.run 消息按钮：请求 MiMo 流式接口、拼 WAV 播放、更新
   assert.deepEqual(wav, wavOf([1, 2, 3, 4, 5, 6]))
 
   const playingItem = h.state.ui.find((entry) => entry.item !== null)?.item
-  assert.equal(playingItem.text, '正在朗读')
+  assert.equal(playingItem.text, '停止朗读')
+  assert.match(playingItem.detail, /正在朗读/)
   assert.match(playingItem.detail, /点击停止/)
 
   await h.exitProcess(process)
@@ -505,7 +507,7 @@ test('新点击会取代旧任务：挂起的旧合成被关闭，只保留最�
   }, 'old task waiting')
 
   const second = await h.emit('slot.run', { ...MESSAGE, text: '新任务' })
-  assert.deepEqual(second, { notice: '开始朗读' })
+  assert.deepEqual(second, { notice: STARTED_NOTICE })
   const process = await waitForProcess(h, 0)
   await waitFor(() => [...h.state.handles.values()].every((entry) => entry.closed), 'old handle closed')
   assert.equal(h.state.processes.length, 1)
@@ -522,8 +524,8 @@ test('并发点击朗读：旧任务立即失效，只保留一个在播进程',
     h.emit('slot.run', { ...MESSAGE, text: '先点的' }),
     h.emit('slot.run', { ...MESSAGE, text: '后点的' }),
   ])
-  assert.deepEqual(first, { notice: '开始朗读' })
-  assert.deepEqual(second, { notice: '开始朗读' })
+  assert.deepEqual(first, { notice: STARTED_NOTICE })
+  assert.deepEqual(second, { notice: STARTED_NOTICE })
   await waitFor(() => h.state.processes.some((process) => !process.killed), 'one live process')
   await new Promise((resolve) => setTimeout(resolve, 10))
   const live = h.state.processes.filter((process) => !process.killed)
@@ -578,7 +580,7 @@ test('接口 401：toast 显示中文错误，不把 key 写进提示', async ()
   const h = createHarness()
   h.pushResponse({ status: 401, text: JSON.stringify({ error: { message: 'Invalid API key' } }) })
   const result = await h.emit('slot.run', { ...MESSAGE, text: '你好' })
-  assert.deepEqual(result, { notice: '开始朗读' })
+  assert.deepEqual(result, { notice: STARTED_NOTICE })
   await waitFor(() => h.state.toasts.length > 0, 'error toast')
   assert.deepEqual(h.state.toasts[0], { text: 'MiMo API Key 无效，请到插件设置里检查。', tone: 'danger' })
   assert.equal(JSON.stringify(h.state.toasts).includes(KEY), false)
@@ -610,24 +612,35 @@ test('播放进程异常退出：toast 带 stderr 最后一行', async () => {
 // ---------- 自动朗读与排队 ----------
 
 test('自动朗读：开关关闭、失败回合、子会话、已归档都不朗读', async () => {
-  const h = createHarness({ settings: { auto: false }, turns: [] })
+  const h = createHarness({ settings: { auto: false } })
   const session = { id: 's1', title: '会话', parentId: null, archived: false }
+  const reply = (text) =>
+    h.emit('session.output', {
+      sessionId: 's1',
+      origin: 'user',
+      chunks: [{ entry: 'r1', kind: 'reply', text }],
+    })
+
+  await reply('回复一')
   await h.emit('session.turnEnded', { session, outcome: 'end_turn', durationMs: 1 })
-  assert.equal(h.state.sessionsRead.length, 0)
   assert.equal(h.state.processes.length, 0)
+  assert.equal(h.state.sessionsRead.length, 0)
 
   h.state.settings.auto = true
+  await reply('回复二')
   await h.emit('session.turnEnded', { session, outcome: 'error', durationMs: 1 })
+  await reply('回复三')
   await h.emit('session.turnEnded', { session: { ...session, parentId: 'p' }, outcome: 'end_turn', durationMs: 1 })
+  await reply('回复四')
   await h.emit('session.turnEnded', { session: { ...session, archived: true }, outcome: 'end_turn', durationMs: 1 })
+  assert.equal(h.state.processes.length, 0)
   assert.equal(h.state.sessionsRead.length, 0)
-  assert.equal(h.state.processes.length, 0)
 
-  // 会话里没有可读文本时，只读取最后一轮便返回，不会启动朗读
+  // 没有捕获到最终回复时不会读工具步骤，也不会启动朗读
   await h.emit('session.turnEnded', { session, outcome: 'end_turn', durationMs: 1 })
-  await waitFor(() => h.state.sessionsRead.length === 1, 'sessions.read')
-  assert.deepEqual(h.state.sessionsRead[0], { id: 's1', limit: 1 })
+  await new Promise((resolve) => setTimeout(resolve, 10))
   assert.equal(h.state.processes.length, 0)
+  assert.equal(h.state.sessionsRead.length, 0)
 })
 
 test('自动朗读：多个会话排队，排队任务前带上会话标题', async () => {
@@ -638,12 +651,20 @@ test('自动朗读：多个会话排队，排队任务前带上会话标题', as
   const sessionA = { id: 'a', title: '会话A', parentId: null, archived: false }
   const sessionB = { id: 'b', title: '会话B', parentId: null, archived: false }
 
-  h.state.turns = [{ number: 1, agent: 'pi', user: 'u', assistant: '第一条回复' }]
+  await h.emit('session.output', {
+    sessionId: 'a',
+    origin: 'user',
+    chunks: [{ entry: 'a1', kind: 'reply', text: '第一条回复' }],
+  })
   await h.emit('session.turnEnded', { session: sessionA, outcome: 'end_turn', durationMs: 1 })
   const p0 = await waitForProcess(h, 0)
   assert.equal(h.requests()[0].body.messages.at(-1).content, '第一条回复。')
 
-  h.state.turns = [{ number: 1, agent: 'pi', user: 'u', assistant: '第二条回复' }]
+  await h.emit('session.output', {
+    sessionId: 'b',
+    origin: 'user',
+    chunks: [{ entry: 'b1', kind: 'reply', text: '第二条回复' }],
+  })
   await h.emit('session.turnEnded', { session: sessionB, outcome: 'end_turn', durationMs: 1 })
   const queuedItem = h.state.ui[h.state.ui.length - 1].item
   assert.match(queuedItem.detail, /还有 1 条待朗读/)
@@ -659,17 +680,80 @@ test('自动朗读：多个会话排队，排队任务前带上会话标题', as
   await h.exitProcess(p1)
   const p2 = await waitForProcess(h, 2)
   const secondChunkItem = h.state.ui[h.state.ui.length - 1].item
-  assert.equal(secondChunkItem.text, '会话B')
+  assert.equal(secondChunkItem.text, '停止朗读')
+  assert.match(secondChunkItem.detail, /会话B/)
   assert.match(secondChunkItem.detail, /第 2\/2 段/)
   await h.exitProcess(p2)
   await waitForStatusCleared(h)
   assert.equal(h.state.toasts.length, 0)
 })
 
+test('自动朗读只读最终回复，忽略思考过程与工具命令步骤', async () => {
+  const h = createHarness({ settings: { auto: true } })
+  h.pushResponse({ status: 200, text: makeSse([[1]]) })
+  await h.emit('session.output', {
+    sessionId: 's',
+    origin: 'user',
+    chunks: [
+      { entry: 'think1', kind: 'thinking', text: '思考过程不要读' },
+      { entry: 'tool1', kind: 'tool', text: '[tool: ran command]\\ninput: ls -la' },
+      { entry: 'early', kind: 'reply', text: '中途说明不要读' },
+      { entry: 'tool2', kind: 'tool', text: '[tool: read file]\\nREADME' },
+      { entry: 'final', kind: 'reply', text: '草稿' },
+      { entry: 'think2', kind: 'thinking', text: '继续思考也不要读' },
+      { entry: 'final', kind: 'reply', text: '最终回复', replace: true },
+    ],
+  })
+  await h.emit('session.turnEnded', {
+    session: { id: 's', title: '会话', parentId: null, archived: false },
+    outcome: 'end_turn',
+    durationMs: 1,
+  })
+  const process = await waitForProcess(h, 0)
+  const body = h.requests()[0].body
+  assert.deepEqual(body.messages, [{ role: 'assistant', content: '最终回复。' }])
+  const raw = JSON.stringify(body)
+  for (const ignored of ['思考过程不要读', '继续思考也不要读', 'input: ls -la', '中途说明不要读', '草稿', 'README']) {
+    assert.equal(raw.includes(ignored), false, `should not read ${ignored}`)
+  }
+  assert.equal(h.state.sessionsRead.length, 0)
+  await h.exitProcess(process)
+  await waitForStatusCleared(h)
+})
+
+test('自动朗读：多个连续 reply 分片与 entry 正确拼接和更新', async () => {
+  const h = createHarness({ settings: { auto: true } })
+  h.pushResponse({ status: 200, text: makeSse([[1]]) })
+  await h.emit('session.output', {
+    sessionId: 's',
+    origin: 'user',
+    chunks: [
+      { entry: 'r1', kind: 'reply', text: '第一段' },
+      { entry: 'r1', kind: 'reply', text: '继续' },
+      { entry: 'r2', kind: 'reply', text: '第二段' },
+    ],
+  })
+  await h.emit('session.turnEnded', {
+    session: { id: 's', title: '会话', parentId: null, archived: false },
+    outcome: 'end_turn',
+    durationMs: 1,
+  })
+  const process = await waitForProcess(h, 0)
+  await waitFor(() => h.requests().length === 2, 'two reply chunks requested')
+  const contents = h.requests().map((request) => request.body.messages.at(-1).content)
+  assert.deepEqual(contents, ['第一段继续。', '第二段。'])
+  await h.exitProcess(process)
+  await waitForStatusCleared(h)
+})
+
 test('自动朗读：只有代码的回复会朗读一句提示', async () => {
   const h = createHarness({ settings: { auto: true } })
   h.pushResponse({ status: 200, text: makeSse([[1]]) })
-  h.state.turns = [{ number: 1, agent: 'pi', user: 'u', assistant: '```js\nconst a = 1\n```' }]
+  await h.emit('session.output', {
+    sessionId: 's',
+    origin: 'user',
+    chunks: [{ entry: 'r1', kind: 'reply', text: '```js\nconst a = 1\n```' }],
+  })
   await h.emit('session.turnEnded', {
     session: { id: 's', title: '会话', parentId: null, archived: false },
     outcome: 'end_turn',
@@ -686,7 +770,11 @@ test('自动朗读：只有代码的回复会朗读一句提示', async () => {
 
 test('自动朗读：没填 key 时提示警告且不联网', async () => {
   const h = createHarness({ settings: { auto: true }, key: null })
-  h.state.turns = [{ number: 1, agent: 'pi', user: 'u', assistant: '回复' }]
+  await h.emit('session.output', {
+    sessionId: 's',
+    origin: 'user',
+    chunks: [{ entry: 'r1', kind: 'reply', text: '回复' }],
+  })
   await h.emit('session.turnEnded', {
     session: { id: 's', title: '会话', parentId: null, archived: false },
     outcome: 'end_turn',
@@ -706,7 +794,7 @@ test('自动朗读：没填 key 时提示警告且不联网', async () => {
 test('切回系统朗读：用 say -f - 从标准输入读，不联网', async () => {
   const h = createHarness({ settings: { engine: 'system' } })
   const result = await h.emit('slot.run', { ...MESSAGE, text: '**你好**' })
-  assert.deepEqual(result, { notice: '开始朗读' })
+  assert.deepEqual(result, { notice: STARTED_NOTICE })
   const process = await waitForProcess(h, 0)
   assert.equal(process.command, 'say')
   assert.deepEqual(process.args, ['-f', '-'])
@@ -719,15 +807,22 @@ test('切回系统朗读：用 say -f - 从标准输入读，不联网', async (
 test('发送新消息时默认停止当前朗读并清空待播队列', async () => {
   const h = createHarness({ settings: { auto: true } })
   h.pushResponse({ status: 200, text: makeSse([[1]]) })
-  h.pushResponse({ status: 200, text: makeSse([[2]]) })
-  h.state.turns = [{ number: 1, agent: 'pi', user: 'u', assistant: '旧回复' }]
+  await h.emit('session.output', {
+    sessionId: 's1',
+    origin: 'user',
+    chunks: [{ entry: 'r1', kind: 'reply', text: '旧回复' }],
+  })
   await h.emit('session.turnEnded', {
     session: { id: 's1', title: '会话', parentId: null, archived: false },
     outcome: 'end_turn',
     durationMs: 1,
   })
   const process = await waitForProcess(h, 0)
-  h.state.turns = [{ number: 2, agent: 'pi', user: 'u', assistant: '排队回复' }]
+  await h.emit('session.output', {
+    sessionId: 's1',
+    origin: 'user',
+    chunks: [{ entry: 'r2', kind: 'reply', text: '排队回复' }],
+  })
   await h.emit('session.turnEnded', {
     session: { id: 's1', title: '会话', parentId: null, archived: false },
     outcome: 'end_turn',
