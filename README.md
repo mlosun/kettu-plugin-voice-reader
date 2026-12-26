@@ -15,11 +15,12 @@ Kettu 插件「AI 朗读」（清单名 `voice-reader`）：把 AI 回复交给�
 - 每条 AI 回复的工具栏上有「朗读 / 停止」按钮（也可配合选中文字使用）。
 - 可开启「自动朗读新回复」：每轮结束后自动朗读最后一条回复，多个会话依次排队；排队中的任务会先报会话标题。
 - 朗读时 composer 下方状态栏显示朗读状态 / 第几段 / 排队数量（自动排队时会带会话标题），点击状态栏即可停止。
+- 发送新消息自动停止：默认开启。你在朗读期间发送下一条消息时，会立即停止当前朗读并清空待播队列；可在设置里关闭「发送新消息时停止朗读」。
 - 停止会立即打断当前 `afplay`，清空待播队列，并关闭还在下载的音频流。
 - Markdown 清洗：代码块、表格、链接地址、行内代码、加粗/斜体/删除线等标记不会读出来；只有代码的回复手动点按钮会给提示，自动朗读时读一句提示。
 - 分段：按段落切分，每段最多 2000 字；超长段落按句子再切，仍超长则按字符硬切。MiMo TTS 是 LLM 驱动的，长文本会跑偏。
 - 边播边合成下一段，减少段与段之间的等待。
-- 插件页下方「声音」视图：显示引擎、API Key 是否填写、当前音色、自动朗读状态，并可逐个试听 MiMo 预置音色或系统声音。
+- 插件页下方「声音」视图：显示引擎、API Key 是否填写、当前音色、自动朗读与发送新消息停止状态，并可逐个试听 MiMo 预置音色或系统声音。
 - 可切回系统朗读（macOS `say`）离线兜底；没填 API Key 时不会发任何网络请求。
 
 ## 安装
@@ -28,7 +29,7 @@ Kettu 插件「AI 朗读」（清单名 `voice-reader`）：把 AI 回复交给�
 
 1. 打开 Kettu → **设置 → 插件**（或插件市场里的本地/开发入口）。
 2. 选择从文件夹安装，指向本目录 `~/CNB/kettu-plugin-voice-reader`。
-3. 同意权限卡片：`network:api.xiaomimimo.com`、`process.run`、`sessions.summary`、`sessions.content`。
+3. 同意权限卡片：`network:api.xiaomimimo.com`、`process.run`、`sessions.summary`、`sessions.content`、`prompt.attach`。
 4. 在插件「AI 朗读」的设置页填写 **MiMo API Key**（申请地址：<https://mimo.mi.com/platform/console/api-keys>，详见下方「获取 MiMo API Key」）。Key 是 `secret` 设置，只保存在系统钥匙串里，只有插件脚本可读，Kettu 不回显、不写日志、不同步、不给 agent。
 
 安装后入口：
@@ -56,6 +57,7 @@ Kettu 插件「AI 朗读」（清单名 `voice-reader`）：把 AI 回复交给�
 | 音色 `voice` | 预置音色：中文 冰糖（女）、茉莉（女）、苏打（男）、白桦（男）；英文 Mia（女）、Chloe（女）、Milo（男）、Dean（男）。默认冰糖。 |
 | 朗读风格 `style` | 可选的一句自然语言（如「语速稍慢，语气温柔」），作为 `user` 消息传给 MiMo，不会被朗读；留空用默认风格。 |
 | 自动朗读新回复 `auto` | 默认关闭。开启后每轮结束自动朗读最后一条回复，多会话排队。 |
+| 发送新消息时停止朗读 `stopOnSend` | 默认开启。你发送下一条消息时立即停止当前朗读并清空待播队列；关掉后发送消息不打断正在朗读的内容。 |
 
 音色在设置里选择；「声音」视图只负责查看与试听（Kettu 的设置只能由用户改，脚本不能代改）。
 
@@ -67,6 +69,7 @@ Kettu 插件「AI 朗读」（清单名 `voice-reader`）：把 AI 回复交给�
 | `process.run` | 启动本地播放：`/bin/sh` 跑固定脚本（`mktemp` → `cat` 写入临时 WAV → `afplay` → 删除），以及系统兜底的 `say -f -`。命令参数固定，不含回复文本、不含 API Key。 |
 | `sessions.summary` | 监听 `session.turnEnded`，知道哪个会话、哪个轮次结束。 |
 | `sessions.content` | 用 `sessions.read({ limit: 1 })` 读取最后一轮 assistant 回复用于朗读。 |
+| `prompt.attach` | 监听 `session.beforeSend`，在用户发送下一条消息时停止当前朗读。监听不返回附加内容、不改写也不扣留消息，不查看消息文本；若关闭 `stopOnSend` 则不做任何事。 |
 
 **数据去向**：只有选择 MiMo 引擎并点击朗读 / 开启自动朗读时，清洗后的回复文本（及可选的风格指令）会 POST 到 `api.xiaomimimo.com`。API Key 只放在请求头 `api-key` 中，不写进命令、日志、状态栏或错误提示。MiMo TTS 目前限时免费（非永久免费）。
 
@@ -84,7 +87,7 @@ Kettu 插件「AI 朗读」（清单名 `voice-reader`）：把 AI 回复交给�
 
 ## 工作原理
 
-1. `slot.run`（消息按钮）、`action.run`（停止）和 `session.turnEnded`（自动朗读）进入队列。
+1. `slot.run`（消息按钮）、`action.run`（停止）、`session.turnEnded`（自动朗读）进入队列；`session.beforeSend`（用户发送新消息）在 `stopOnSend` 开启时触发停止。
 2. `readable()` 按官方 read-aloud 的规则清洗 Markdown。
 3. `splitChunks()` 分段（每段 ≤ 2000 字）；MiMo 的 `buildRequest()` 把正文放在 `role: assistant`，可选风格放 `role: user`，`audio: { format: 'pcm16', voice }`，`stream: true`。
 4. 用 `network.open` + `network.read` 读 SSE（`choices[0].delta.audio.data` 的 base64 PCM16），纯 JS 解码拼接，按 24kHz 单声道 16 位加 WAV 头。
@@ -111,7 +114,8 @@ npm run typecheck # tsc --noEmit，检查 main.js 与 plugin.json 结构
 
 - 用 `marketplace_check` 检查本目录：结构、文件大小、权限、图标、敏感信息与 `.kettu/listing.json` 文案长度。
 - `.kettu/listing.json` 提供英文兜底名称/一句话简介、中文 locale、标签与示例；截图未附（可选），可在发布页补。
-- 当前版本 `0.1.0`；公开 Marketplace 的脚本插件需人工审核，提交前保持 README、权限说明与限免说明准确。
+- 当前版本 `0.2.0`；公开 Marketplace 的脚本插件需人工审核，提交前保持 README、权限说明与限免说明准确。
+- 0.2.0 新增 `prompt.attach` 权限与 `session.beforeSend` 事件：默认在用户发送新消息时停止朗读（可在设置关闭 `stopOnSend`）。
 - 仓库不含真实 API Key；测试只用假 key。
 
 ## 已知限制
@@ -123,7 +127,7 @@ npm run typecheck # tsc --noEmit，检查 main.js 与 plugin.json 结构
 
 ## English summary
 
-Unofficial Kettu plugin **AI Read Aloud** (`voice-reader`) that reads AI replies through Xiaomi MiMo TTS (`mimo-v2.5-tts`) and plays the resulting 24kHz PCM16 stream locally with macOS `afplay`; it can fall back to the system `say` voice. Reply text is sent to `api.xiaomimimo.com` when MiMo is selected. **MiMo TTS is free for a limited time only, not permanently**; create a pay-as-you-go API key at <https://mimo.mi.com/platform/console/api-keys> (the `sk-` key, not the `tp-` Token Plan key). Requires `network:api.xiaomimimo.com`, `process.run`, `sessions.summary` and `sessions.content`; the API key is kept in the system key store as a secret setting. See the Chinese sections above for setup, privacy and fallback details. MIT.
+Unofficial Kettu plugin **AI Read Aloud** (`voice-reader`) that reads AI replies through Xiaomi MiMo TTS (`mimo-v2.5-tts`) and plays the resulting 24kHz PCM16 stream locally with macOS `afplay`; it can fall back to the system `say` voice. Sending a new message stops the current reading by default (setting `stopOnSend`). Reply text is sent to `api.xiaomimimo.com` when MiMo is selected. **MiMo TTS is free for a limited time only, not permanently**; create a pay-as-you-go API key at <https://mimo.mi.com/platform/console/api-keys> (the `sk-` key, not the `tp-` Token Plan key). Requires `network:api.xiaomimimo.com`, `process.run`, `sessions.summary`, `sessions.content` and `prompt.attach`; the API key is kept in the system key store as a secret setting. See the Chinese sections above for setup, privacy and fallback details. MIT.
 
 ## License
 

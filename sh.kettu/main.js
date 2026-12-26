@@ -87,6 +87,7 @@ const TEXT = {
     keyHint: 'Stored in the system key store. Reply text is sent to api.xiaomimimo.com.',
     voice: 'Voice',
     auto: 'Auto read new replies',
+    stopOnSend: 'Stop reading when I send a message',
     on: 'On',
     off: 'Off',
     mimoGroup: 'MiMo TTS voices',
@@ -133,6 +134,7 @@ const TEXT = {
     keyHint: '只保存在系统钥匙串里；回复文本会发送到 api.xiaomimimo.com。',
     voice: '音色',
     auto: '自动朗读新回复',
+    stopOnSend: '发送新消息时停止朗读',
     on: '开',
     off: '关',
     mimoGroup: 'MiMo TTS 音色',
@@ -578,6 +580,11 @@ async function apiKeyOf() {
 /** @returns {Promise<boolean>} */
 async function hasKey() {
   return (await apiKeyOf()) !== null
+}
+
+/** 默认开启；老用户或未明确关闭时都按开启处理。 @returns {Promise<boolean>} */
+async function stopOnSendEnabled() {
+  return (await kettu.call('settings.get', 'stopOnSend')) !== false
 }
 
 /** @returns {Promise<PluginLocale>} */
@@ -1069,9 +1076,22 @@ kettu.on('session.turnEnded', async ({ session, outcome }) => {
   await show()
 })
 
+kettu.on('session.beforeSend', async () => {
+  if (!(await stopOnSendEnabled())) return
+  if (playingJob !== null || currentRun !== null || waiting.length > 0) {
+    void stop().catch(() => {})
+  }
+})
+
 kettu.on('settings.changed', async ({ key }) => {
   if (key === 'engine' || key === 'voice' || key === 'style') await stop()
-  if (key === 'apiKey' || key === 'engine' || key === 'voice' || key === 'auto') {
+  if (
+    key === 'apiKey' ||
+    key === 'engine' ||
+    key === 'voice' ||
+    key === 'auto' ||
+    key === 'stopOnSend'
+  ) {
     await kettu.call('views.refresh', { view: 'voices' })
   }
 })
@@ -1082,6 +1102,7 @@ kettu.on('view.data', async ({ view, locale }) => {
   const engine = await engineOf()
   const voice = await voiceOf()
   const auto = Boolean(await kettu.call('settings.get', 'auto'))
+  const stopOnSend = await stopOnSendEnabled()
   const keySet = await hasKey()
   /** @type {ViewBadge[]} */
   const keyBadge = [{ text: keySet ? say('keySet') : say('keyMissing'), tone: keySet ? 'success' : 'warning' }]
@@ -1111,6 +1132,12 @@ kettu.on('view.data', async ({ view, locale }) => {
       id: 'status-auto',
       title: say('auto'),
       end: auto ? say('on') : say('off'),
+      group: 'status',
+    },
+    {
+      id: 'status-stop-send',
+      title: say('stopOnSend'),
+      end: stopOnSend ? say('on') : say('off'),
       group: 'status',
     },
   ]

@@ -4,7 +4,7 @@ Kettu 插件「AI 朗读」（清单名 `voice-reader`）。改代码前先读 `
 
 ## 目录
 
-- `plugin.json`：清单，权限保持最小（`network:api.xiaomimimo.com`、`process.run`、`sessions.summary`、`sessions.content`），不要加 `files.*`。
+- `plugin.json`：清单，权限保持最小（`network:api.xiaomimimo.com`、`process.run`、`sessions.summary`、`sessions.content`、`prompt.attach`），不要加 `files.*`。
 - `sh.kettu/main.js`：全部插件逻辑（纯函数在上，事件接线在下）。
 - `test/main.test.mjs`：`node --test`，用假 `kettu`、假 SSE 与假进程，不联网、不真正播放。
 - `sh.kettu/speaker.svg`、`assets/icon.png`：消息按钮/状态栏图标与插件图标。
@@ -27,4 +27,5 @@ npm run typecheck
 - 新增设置项或视图时同步改 `plugin.json`，`npm run typecheck` 会检查清单结构。
 - 插件脚本不能改设置（设置是用户的），「声音」视图只提供试听，音色选择在设置页。
 - 停止逻辑必须同时：递增 `generation`（含 `invalidate()`）、清空 `waiting`、`network.close` 活动句柄、`process.kill` 当前播放进程。新任务开始前也要 `invalidate()`，避免并发点击共享同一个 token。
+- 发送新消息自动停止由 `session.beforeSend` 触发，默认开启（`stopOnSend` 缺省/为 null 也按开启），用户明确设为 `false` 才不打断；该 hook 只有 0.5 秒，不要在里面做耗时操作。
 - 第一版只换音色，不做 LLM 改写；未来接其他 TTS 时复用清洗/分段/队列骨架，新增 `synthXxx` 返回 PCM 字节。

@@ -54,7 +54,7 @@ function createHarness(options = {}) {
   const calls = []
   const state = {
     locale: options.locale ?? 'zh-CN',
-    settings: { engine: 'mimo', voice: '冰糖', style: '', auto: false, ...options.settings },
+    settings: { engine: 'mimo', voice: '冰糖', style: '', auto: false, stopOnSend: true, ...options.settings },
     key: options.key === undefined ? KEY : options.key,
     openQueue: [],
     handles: new Map(),
@@ -716,6 +716,48 @@ test('切回系统朗读：用 say -f - 从标准输入读，不联网', async (
   await waitForStatusCleared(h)
 })
 
+test('发送新消息时默认停止当前朗读并清空待播队列', async () => {
+  const h = createHarness({ settings: { auto: true } })
+  h.pushResponse({ status: 200, text: makeSse([[1]]) })
+  h.pushResponse({ status: 200, text: makeSse([[2]]) })
+  h.state.turns = [{ number: 1, agent: 'pi', user: 'u', assistant: '旧回复' }]
+  await h.emit('session.turnEnded', {
+    session: { id: 's1', title: '会话', parentId: null, archived: false },
+    outcome: 'end_turn',
+    durationMs: 1,
+  })
+  const process = await waitForProcess(h, 0)
+  h.state.turns = [{ number: 2, agent: 'pi', user: 'u', assistant: '排队回复' }]
+  await h.emit('session.turnEnded', {
+    session: { id: 's1', title: '会话', parentId: null, archived: false },
+    outcome: 'end_turn',
+    durationMs: 1,
+  })
+  await waitFor(() => /还有 1 条待朗读/.test(h.state.ui[h.state.ui.length - 1].item.detail), 'queued')
+
+  const result = await h.emit('session.beforeSend', { sessionId: 's1', session: { id: 's1' }, text: '下一条消息' })
+  assert.equal(result, undefined)
+  await waitFor(() => process.killed, 'process killed on next message')
+  await waitForStatusCleared(h)
+  await new Promise((resolve) => setTimeout(resolve, 10))
+  assert.equal(h.state.processes.length, 1)
+  assert.equal(h.requests().length, 1)
+})
+
+test('关闭发送新消息停止朗读后，发消息不打断当前播放', async () => {
+  const h = createHarness({ settings: { stopOnSend: false } })
+  h.pushResponse({ status: 200, text: makeSse([[1]]) })
+  await h.emit('slot.run', { ...MESSAGE, text: '继续念' })
+  const process = await waitForProcess(h, 0)
+  const result = await h.emit('session.beforeSend', { sessionId: 's1' })
+  assert.equal(result, undefined)
+  await new Promise((resolve) => setTimeout(resolve, 10))
+  assert.equal(process.killed, false)
+  assert.equal(h.state.processes.length, 1)
+  await h.exitProcess(process)
+  await waitForStatusCleared(h)
+})
+
 test('修改音色设置会停止当前朗读并刷新声音页', async () => {
   const h = createHarness()
   h.pushResponse({ status: 200, text: makeSse([[1]]) })
@@ -732,7 +774,7 @@ test('修改音色设置会停止当前朗读并刷新声音页', async () => {
 test('view.data：展示状态与 8 个 MiMo 音色、兜底系统声音', async () => {
   const h = createHarness({ settings: { voice: '茉莉', auto: true } })
   const view = await h.emit('view.data', { view: 'voices', locale: 'zh-CN', params: {} })
-  assert.equal(view.rows.filter((row) => row.group === 'status').length, 4)
+  assert.equal(view.rows.filter((row) => row.group === 'status').length, 5)
   assert.equal(view.rows.filter((row) => row.group === 'mimo').length, 8)
   assert.equal(view.rows.filter((row) => row.group === 'system').length, 1)
   assert.deepEqual(view.groups.map((group) => group.id), ['status', 'mimo', 'system'])
@@ -740,6 +782,8 @@ test('view.data：展示状态与 8 个 MiMo 音色、兜底系统声音', async
   assert.deepEqual(keyRow.badges, [{ text: '已填写', tone: 'success' }])
   const autoRow = view.rows.find((row) => row.id === 'status-auto')
   assert.equal(autoRow.end, '开')
+  const stopRow = view.rows.find((row) => row.id === 'status-stop-send')
+  assert.equal(stopRow.end, '开')
   const jasmine = view.rows.find((row) => row.id === 'mimo:茉莉')
   assert.deepEqual(jasmine.badges, [{ text: '使用中', tone: 'success' }])
   assert.equal(jasmine.subtitle, '中文 · 女声')
