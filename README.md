@@ -4,7 +4,11 @@ Kettu 插件「AI 朗读」（清单名 `voice-reader`）：把 AI 回复交给�
 
 首个接入的 TTS 是**小米 MiMo TTS**（`mimo-v2.5-tts`），沿用官方「朗读」插件的骨架（Markdown 清洗、消息按钮、自动朗读、排队、状态栏停止），把发声从系统 `say` 换成「MiMo 流式合成 PCM + 本地拼 WAV + `afplay` 播放」。也可以一键切回系统 `say` 做离线兜底。
 
-> 非官方插件。回复文本会发送给小米 MiMo API；**MiMo TTS 目前限时免费，不是永久免费**，官方可能随时调整价格或限额。
+> **重要：MiMo TTS 目前是限时免费，不是永久免费**；免费期限、额度和价格以小米官方为准，可能随时调整或收费。
+>
+> **MiMo API Key 申请地址**：<https://mimo.mi.com/platform/console/api-keys>（需小米账号登录；注册/登录入口：<https://mimo.mi.com/platform/console/balance>，账号注册：<https://id.mi.com/>）。本插件使用 OpenAI 兼容地址 `https://api.xiaomimimo.com/v1`，请申请**按量付费 API Key**（`sk-` 开头），不要填 Token Plan 的 `tp-` Key（它的 Base URL 不同）。官方文档：[首次调用 API](https://mimo.mi.com/docs/zh-CN/quick-start/summary/first-api-call) / [MiMo TTS 文档](https://mimo.mi.com/docs/zh-CN/quick-start/usage-guide/audio/speech-synthesis-v2.5)。
+>
+> 非官方插件。回复文本会发送给小米 MiMo API。
 
 ## 功能
 
@@ -25,7 +29,7 @@ Kettu 插件「AI 朗读」（清单名 `voice-reader`）：把 AI 回复交给�
 1. 打开 Kettu → **设置 → 插件**（或插件市场里的本地/开发入口）。
 2. 选择从文件夹安装，指向本目录 `~/CNB/kettu-plugin-voice-reader`。
 3. 同意权限卡片：`network:api.xiaomimimo.com`、`process.run`、`sessions.summary`、`sessions.content`。
-4. 在插件「AI 朗读」的设置页填写 **MiMo API Key**（小米 MiMo 控制台获取）。Key 是 `secret` 设置，只保存在系统钥匙串里，只有插件脚本可读，Kettu 不回显、不写日志、不同步、不给 agent。
+4. 在插件「AI 朗读」的设置页填写 **MiMo API Key**（申请地址：<https://mimo.mi.com/platform/console/api-keys>，详见下方「获取 MiMo API Key」）。Key 是 `secret` 设置，只保存在系统钥匙串里，只有插件脚本可读，Kettu 不回显、不写日志、不同步、不给 agent。
 
 安装后入口：
 
@@ -34,12 +38,21 @@ Kettu 插件「AI 朗读」（清单名 `voice-reader`）：把 AI 回复交给�
 - **插件页**：设置 → 插件 → AI 朗读，下方是「声音」视图（状态与试听）。
 - **Search**：搜索「停止朗读」可执行停止 action。
 
+## 获取 MiMo API Key（限时免费）
+
+1. 打开小米 MiMo API 开放平台的 **API Keys 页面**：<https://mimo.mi.com/platform/console/api-keys>。
+   - 没有小米账号可在 <https://id.mi.com/> 注册，或从控制台 <https://mimo.mi.com/platform/console/balance> 登录。
+2. 在「API Keys」页面创建一个**按量付费 API Key**（`sk-` 开头）。本插件走 OpenAI 兼容地址 `https://api.xiaomimimo.com/v1`；不要使用 Token Plan 的 `tp-` Key，它的 Base URL 是另一个域名（`token-plan-cn.xiaomimimo.com`）。
+3. 回到 Kettu：**设置 → 插件 → AI 朗读 → MiMo API Key**，粘贴并按回车/点输入框外保存（Kettu 没有保存按钮）。Key 只存系统钥匙串，不会回显。
+
+**注意：MiMo TTS 目前是限时免费，不是永久免费。** 小米官方以后可能调整价格、额度或结束免费期；如果不再免费或服务不可用，请把「朗读引擎」切到「系统朗读（say）」离线兜底，或停用本插件。参考文档：[首次调用 API](https://mimo.mi.com/docs/zh-CN/quick-start/summary/first-api-call)、[语音合成（MiMo-V2.5-TTS 系列）](https://mimo.mi.com/docs/zh-CN/quick-start/usage-guide/audio/speech-synthesis-v2.5)。
+
 ## 设置项
 
 | 设置 | 说明 |
 | --- | --- |
 | 朗读引擎 `engine` | 默认「小米 MiMo TTS（限时免费）」；可切到「系统朗读（say，离线兜底）」。 |
-| MiMo API Key `apiKey` | `secret`，存系统钥匙串，仅脚本可读；选择系统朗读时隐藏且不需要。 |
+| MiMo API Key `apiKey` | `secret`，存系统钥匙串，仅脚本可读；在 <https://mimo.mi.com/platform/console/api-keys> 申请；选择系统朗读时隐藏且不需要。 |
 | 音色 `voice` | 预置音色：中文 冰糖（女）、茉莉（女）、苏打（男）、白桦（男）；英文 Mia（女）、Chloe（女）、Milo（男）、Dean（男）。默认冰糖。 |
 | 朗读风格 `style` | 可选的一句自然语言（如「语速稍慢，语气温柔」），作为 `user` 消息传给 MiMo，不会被朗读；留空用默认风格。 |
 | 自动朗读新回复 `auto` | 默认关闭。开启后每轮结束自动朗读最后一条回复，多会话排队。 |
@@ -104,13 +117,13 @@ npm run typecheck # tsc --noEmit，检查 main.js 与 plugin.json 结构
 ## 已知限制
 
 - 目前只在 macOS 上播放（`afplay` / `say`）；其他系统会被播放进程报错提示。
-- MiMo TTS 限时免费，价格与限额以小米官方为准；本插件不做用量统计。
+- MiMo TTS **限时免费（不是永久免费）**，价格、额度与免费期以小米官方为准；本插件不做用量统计。
 - 超长回复会拆成多段，每段一次 TTS 请求，耗时与额度消耗相应增加。
 - 系统朗读兜底使用 macOS 默认系统声音，不提供系统语音选择。
 
 ## English summary
 
-Unofficial Kettu plugin **AI Read Aloud** (`voice-reader`) that reads AI replies through Xiaomi MiMo TTS (`mimo-v2.5-tts`) and plays the resulting 24kHz PCM16 stream locally with macOS `afplay`; it can fall back to the system `say` voice. Reply text is sent to `api.xiaomimimo.com` when MiMo is selected. MiMo TTS is free for a limited time only, not permanently. Requires `network:api.xiaomimimo.com`, `process.run`, `sessions.summary` and `sessions.content`; the API key is kept in the system key store as a secret setting. See the Chinese sections above for setup, privacy and fallback details. MIT.
+Unofficial Kettu plugin **AI Read Aloud** (`voice-reader`) that reads AI replies through Xiaomi MiMo TTS (`mimo-v2.5-tts`) and plays the resulting 24kHz PCM16 stream locally with macOS `afplay`; it can fall back to the system `say` voice. Reply text is sent to `api.xiaomimimo.com` when MiMo is selected. **MiMo TTS is free for a limited time only, not permanently**; create a pay-as-you-go API key at <https://mimo.mi.com/platform/console/api-keys> (the `sk-` key, not the `tp-` Token Plan key). Requires `network:api.xiaomimimo.com`, `process.run`, `sessions.summary` and `sessions.content`; the API key is kept in the system key store as a secret setting. See the Chinese sections above for setup, privacy and fallback details. MIT.
 
 ## License
 

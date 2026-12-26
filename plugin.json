@@ -82,8 +82,8 @@
             "en": "MiMo API key"
           },
           "description": {
-            "zh-CN": "在小米 MiMo 控制台获取的 API Key，只保存在系统钥匙串里，只有插件脚本能读取。使用 MiMo TTS 时才需要。",
-            "en": "API key from the Xiaomi MiMo console, kept in the system key store and readable only by the plugin script. Needed only for MiMo TTS."
+            "zh-CN": "在小米 MiMo 控制台申请：https://mimo.mi.com/platform/console/api-keys （按量付费 sk- Key）。MiMo TTS 目前限时免费（非永久免费），只保存在系统钥匙串里，只有插件脚本能读取。使用 MiMo TTS 时才需要。",
+            "en": "Create a pay-as-you-go sk- key at https://mimo.mi.com/platform/console/api-keys. MiMo TTS is free for a limited time only, not permanently; the key stays in the system key store and only the plugin script reads it. Needed only for MiMo TTS."
           },
           "showWhen": {
             "key": "engine",
