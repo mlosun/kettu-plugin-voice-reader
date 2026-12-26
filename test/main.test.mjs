@@ -643,6 +643,84 @@ test('自动朗读：开关关闭、失败回合、子会话、已归档都不�
   assert.equal(h.state.sessionsRead.length, 0)
 })
 
+test('正在朗读时另一会话新回复只排队，不会同时播放叠音', async () => {
+  const h = createHarness({ settings: { auto: true } })
+  h.pushResponse({ status: 200, text: makeSse([[1]]) })
+  h.pushResponse({ status: 200, text: makeSse([[2]]) })
+  const sessionA = { id: 'a', title: '会话A', parentId: null, archived: false }
+  const sessionB = { id: 'b', title: '会话B', parentId: null, archived: false }
+
+  await h.emit('session.output', {
+    sessionId: 'a',
+    origin: 'user',
+    chunks: [{ entry: 'a1', kind: 'reply', text: '正在朗读的回复' }],
+  })
+  await h.emit('session.turnEnded', { session: sessionA, outcome: 'end_turn', durationMs: 1 })
+  const first = await waitForProcess(h, 0)
+
+  await h.emit('session.output', {
+    sessionId: 'b',
+    origin: 'user',
+    chunks: [{ entry: 'b1', kind: 'reply', text: '另一会话的新回复' }],
+  })
+  await h.emit('session.turnEnded', { session: sessionB, outcome: 'end_turn', durationMs: 1 })
+  await waitFor(() => /还有 1 条待朗读/.test(h.state.ui[h.state.ui.length - 1].item.detail), 'queued')
+  await new Promise((resolve) => setTimeout(resolve, 20))
+
+  assert.equal(h.state.processes.length, 1)
+  assert.equal(h.requests().length, 1)
+  assert.equal(first.killed, false)
+  assert.equal(h.state.processes[0], first)
+
+  await h.exitProcess(first)
+  const second = await waitForProcess(h, 1)
+  await waitFor(() => h.requests().length === 2, 'second request after first ends')
+  assert.equal(h.requests()[1].body.messages.at(-1).content, '来自 会话B。另一会话的新回复。')
+  assert.equal(h.state.processes.length, 2)
+  assert.equal(h.state.processes[0].exited, true)
+  assert.equal(second.killed, false)
+  await h.exitProcess(second)
+  await waitForStatusCleared(h)
+})
+
+test('两个会话几乎同时完成时也只启动一个播放进程，另一个排队', async () => {
+  const h = createHarness({ settings: { auto: true } })
+  h.pushResponse({ status: 200, text: makeSse([[1]]) })
+  h.pushResponse({ status: 200, text: makeSse([[2]]) })
+  const sessionA = { id: 'a', title: '会话A', parentId: null, archived: false }
+  const sessionB = { id: 'b', title: '会话B', parentId: null, archived: false }
+
+  await h.emit('session.output', {
+    sessionId: 'a',
+    origin: 'user',
+    chunks: [{ entry: 'a1', kind: 'reply', text: '同时回复A' }],
+  })
+  await h.emit('session.output', {
+    sessionId: 'b',
+    origin: 'user',
+    chunks: [{ entry: 'b1', kind: 'reply', text: '同时回复B' }],
+  })
+  await Promise.all([
+    h.emit('session.turnEnded', { session: sessionA, outcome: 'end_turn', durationMs: 1 }),
+    h.emit('session.turnEnded', { session: sessionB, outcome: 'end_turn', durationMs: 1 }),
+  ])
+  await waitFor(() => h.state.processes.length >= 1, 'one process')
+  await new Promise((resolve) => setTimeout(resolve, 20))
+
+  assert.equal(h.state.processes.length, 1)
+  assert.equal(h.requests().length, 1)
+  assert.match(h.state.ui[h.state.ui.length - 1].item.detail, /还有 1 条待朗读/)
+
+  const first = await waitForProcess(h, 0)
+  await h.exitProcess(first)
+  const second = await waitForProcess(h, 1)
+  await waitFor(() => h.requests().length === 2, 'second request')
+  assert.equal(h.state.processes.length, 2)
+  assert.equal(second.killed, false)
+  await h.exitProcess(second)
+  await waitForStatusCleared(h)
+})
+
 test('自动朗读：多个会话排队，每条都先播报会话标题', async () => {
   const h = createHarness({ settings: { auto: true } })
   h.pushResponse({ status: 200, text: makeSse([[1]]) })

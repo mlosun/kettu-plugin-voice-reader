@@ -31,4 +31,5 @@ npm run typecheck
 - 自动朗读只读 `session.output` 中 `kind === 'reply'` 的最终回复分片（`tool` 会重置连续回复，`thinking` 忽略）；不要用 `sessions.read` 的 `assistant` 直接朗读，其中会包含工具/命令步骤。
 - 自动朗读默认先播报会话标题（`announceTitle` 缺省/null 都按开启）；标题与回复一起作为 `assistant` 文本发给 TTS。会话标题为空时用「未命名会话」代替。
 - Kettu 0.1.109 不支持动态改 `message.action` 按钮图标；朗读态用 `statusbar.item`（id `speaking`，图标 `stop.svg`、文案「停止朗读」）提示并可点击停止。
+- 同一时间只允许一个播放任务（`playingJob` / `currentRun`）；已有朗读时其他会话的 `session.turnEnded` 自动回复只进 `waiting` 队列，不启动第二个进程，不能改成并行播放。
 - 第一版只换音色，不做 LLM 改写；未来接其他 TTS 时复用清洗/分段/队列骨架，新增 `synthXxx` 返回 PCM 字节。
