@@ -718,6 +718,7 @@ async function playSay(text, token, say) {
  * @returns {Promise<Uint8Array>}
  */
 async function synthMimo(text, job, token) {
+  if (token !== generation) throw new Error('stopped')
   const locale = await localeOf()
   const say = words(locale)
   const key = await kettu.call('settings.secret', 'apiKey')
@@ -725,6 +726,7 @@ async function synthMimo(text, job, token) {
   const voice = job.voice ?? (await voiceOf())
   const styleValue = await kettu.call('settings.get', 'style')
   const style = typeof styleValue === 'string' ? styleValue.trim() : ''
+  if (token !== generation) throw new Error('stopped')
   const body = JSON.stringify(buildRequest(text, { voice, style }))
   let opened
   try {
@@ -741,6 +743,10 @@ async function synthMimo(text, job, token) {
   } catch {
     if (token !== generation) throw new Error('stopped')
     throw new Error(say('network'))
+  }
+  if (token !== generation) {
+    await kettu.call('network.close', opened.handle).catch(() => {})
+    throw new Error('stopped')
   }
   const handle = opened.handle
   activeHandles.add(handle)
@@ -859,6 +865,7 @@ async function playJob(job, token) {
 
   const chunks = splitChunks(job.text)
   if (chunks.length === 0) throw new Error(say('empty'))
+  if (token !== generation) return
   let next = synthMimo(chunks[0], job, token)
   // 停止时它可能失败而没人再 await；提前挂上 catch，避免未处理拒绝
   next.catch(() => {})

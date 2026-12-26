@@ -89,20 +89,28 @@ function createHarness(options = {}) {
       if (response.throwError) throw new Error(response.throwError)
       const handle = `h${++state.handleSeq}`
       const chunks = response.chunks ?? splitEvery(response.text ?? '', response.chunkSize ?? 64)
-      state.handles.set(handle, { chunks, index: 0, closed: false, init, url })
+      state.handles.set(handle, { chunks, index: 0, closed: false, init, url, hang: response.hang === true, waiters: [] })
       return { handle, status: response.status ?? 200, headers: response.headers ?? {}, url }
     }
     if (name === 'network.read') {
       const entry = state.handles.get(args[0])
       if (!entry) throw new Error('unknown handle')
       if (entry.closed) throw new Error('handle closed')
+      if (entry.hang) {
+        return new Promise((resolve, reject) => {
+          entry.waiters.push({ resolve, reject })
+        })
+      }
       if (entry.index >= entry.chunks.length) return { data: '', done: true }
       const data = entry.chunks[entry.index++]
       return { data, done: entry.index >= entry.chunks.length }
     }
     if (name === 'network.close') {
       const entry = state.handles.get(args[0])
-      if (entry) entry.closed = true
+      if (entry) {
+        entry.closed = true
+        for (const waiter of entry.waiters.splice(0)) waiter.reject(new Error('handle closed'))
+      }
       return null
     }
     if (name === 'process.start') {
@@ -422,6 +430,23 @@ test('停止朗读 action 与状态栏点击都能打断播放', async () => {
   assert.equal(statusBar, undefined)
   await waitFor(() => p2.killed, 'second process killed')
   await waitForStatusCleared(h)
+})
+
+test('朗读中途停止：关闭挂起的音频流，不启动播放进程也不报错', async () => {
+  const h = createHarness()
+  h.pushResponse({ status: 200, hang: true })
+  await h.emit('slot.run', { ...MESSAGE, text: '正在合成' })
+  await waitFor(() => {
+    const entry = [...h.state.handles.values()][0]
+    return entry && entry.waiters.length > 0
+  }, 'pending network.read')
+  const result = await h.emit('action.run', { action: 'stop', locale: 'zh-CN' })
+  assert.deepEqual(result, { notice: '已停止朗读' })
+  await waitFor(() => [...h.state.handles.values()].every((entry) => entry.closed), 'handle closed')
+  await waitForStatusCleared(h)
+  await new Promise((resolve) => setTimeout(resolve, 10))
+  assert.equal(h.state.processes.length, 0)
+  assert.equal(h.state.toasts.length, 0)
 })
 
 test('只有代码的回复：按钮给提示，不发请求', async () => {
