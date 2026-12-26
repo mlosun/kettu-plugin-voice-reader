@@ -1,7 +1,106 @@
 # kettu-plugin-voice-reader
 
-Kettu 插件「AI 朗读」：把 AI 回复交给语音合成模型朗读出来，支持打断与自动朗读。
+Kettu 插件「AI 朗读」（清单名 `voice-reader`）：把 AI 回复交给语音合成模型朗读出来，替代系统朗读的生硬音色。
 
-TTS 厂商可切换，首个接入的是小米 MiMo TTS（`mimo-v2.5-tts`），未来可扩展其他 TTS 服务。
+首个接入的 TTS 是**小米 MiMo TTS**（`mimo-v2.5-tts`），沿用官方「朗读」插件的骨架（Markdown 清洗、消息按钮、自动朗读、排队、状态栏停止），把发声从系统 `say` 换成「MiMo 流式合成 PCM + 本地拼 WAV + `afplay` 播放」。也可以一键切回系统 `say` 做离线兜底。
 
-> 状态：项目骨架，实现进行中。
+> 非官方插件。回复文本会发送给小米 MiMo API；**MiMo TTS 目前限时免费，不是永久免费**，官方可能随时调整价格或限额。
+
+## 功能
+
+- 每条 AI 回复的工具栏上有「朗读 / 停止」按钮（也可配合选中文字使用）。
+- 可开启「自动朗读新回复」：每轮结束后自动朗读最后一条回复，多个会话依次排队；排队中的任务会先报会话标题。
+- 朗读时 composer 下方状态栏显示当前会话 / 第几段 / 还有几条排队，点击状态栏即可停止。
+- 停止会立即打断当前 `afplay`，清空待播队列，并关闭还在下载的音频流。
+- Markdown 清洗：代码块、表格、链接地址、行内代码、加粗斜体等标记不会读出来；只有代码的回复会给提示。
+- 分段：按段落切分，每段最多 2000 字；超长段落按句子再切，仍超长则按字符硬切。MiMo TTS 是 LLM 驱动的，长文本会跑偏。
+- 边播边合成下一段，减少段与段之间的等待。
+- 插件页下方「声音」视图：显示引擎、API Key 是否填写、当前音色、自动朗读状态，并可逐个试听 MiMo 预置音色或系统声音。
+- 可切回系统朗读（macOS `say`）离线兜底；没填 API Key 时不会发任何网络请求。
+
+## 安装
+
+在本机 Kettu 里把本仓库目录作为插件添加：
+
+1. 打开 Kettu → **设置 → 插件**（或插件市场里的本地/开发入口）。
+2. 选择从文件夹安装，指向本目录 `~/CNB/kettu-plugin-voice-reader`。
+3. 同意权限卡片：`network:api.xiaomimimo.com`、`process.run`、`sessions.summary`、`sessions.content`。
+4. 在插件「AI 朗读」的设置页填写 **MiMo API Key**（小米 MiMo 控制台获取）。Key 是 `secret` 设置，只保存在系统钥匙串里，只有插件脚本可读，Kettu 不回显、不写日志、不同步、不给 agent。
+
+安装后入口：
+
+- **消息工具栏**：每条 AI 回复上的「朗读 / 停止」按钮。
+- **状态栏**：朗读时 composer 下方出现「正在朗读」，点击停止。
+- **插件页**：设置 → 插件 → AI 朗读，下方是「声音」视图（状态与试听）。
+- **Search**：搜索「停止朗读」可执行停止 action。
+
+## 设置项
+
+| 设置 | 说明 |
+| --- | --- |
+| 朗读引擎 `engine` | 默认「小米 MiMo TTS（限时免费）」；可切到「系统朗读（say，离线兜底）」。 |
+| MiMo API Key `apiKey` | `secret`，存系统钥匙串，仅脚本可读；选择系统朗读时隐藏且不需要。 |
+| 音色 `voice` | 预置音色：中文 冰糖（女）、茉莉（女）、苏打（男）、白桦（男）；英文 Mia（女）、Chloe（女）、Milo（男）、Dean（男）。默认冰糖。 |
+| 朗读风格 `style` | 可选的一句自然语言（如「语速稍慢，语气温柔」），作为 `user` 消息传给 MiMo，不会被朗读；留空用默认风格。 |
+| 自动朗读新回复 `auto` | 默认关闭。开启后每轮结束自动朗读最后一条回复，多会话排队。 |
+
+音色在设置里选择；「声音」视图只负责查看与试听（Kettu 的设置只能由用户改，脚本不能代改）。
+
+## 权限与数据去向
+
+| 权限 | 用途 |
+| --- | --- |
+| `network:api.xiaomimimo.com` | 只访问 `https://api.xiaomimimo.com/v1/chat/completions`，流式请求 MiMo TTS。 |
+| `process.run` | 启动本地播放：`/bin/sh` 跑固定脚本（`mktemp` → `cat` 写入临时 WAV → `afplay` → 删除），以及系统兜底的 `say -f -`。命令参数固定，不含回复文本、不含 API Key。 |
+| `sessions.summary` | 监听 `session.turnEnded`，知道哪个会话、哪个轮次结束。 |
+| `sessions.content` | 用 `sessions.read({ limit: 1 })` 读取最后一轮 assistant 回复用于朗读。 |
+
+**数据去向**：只有选择 MiMo 引擎并点击朗读 / 开启自动朗读时，清洗后的回复文本（及可选的风格指令）会 POST 到 `api.xiaomimimo.com`。API Key 只放在请求头 `api-key` 中，不写进命令、日志、状态栏或错误提示。MiMo TTS 目前限时免费（非永久免费）。
+
+**本地音频**：播放用系统临时目录的 WAV 文件，文件名随机（`kettu-voice-reader.XXXXXX`），播完、停止或进程退出时由 `trap` 删除。插件不读取也不写入项目文件，不需要 `files.read` / `files.write` / `files.anywhere` 权限。
+
+**系统朗读兜底**：引擎切到「系统朗读」后完全离线，不联网、不读取 API Key，只调用 macOS 自带的 `say`。如果 MiMo 以后收费、限免结束或服务不可用，直接切这个引擎即可。
+
+**隐私说明**：自动朗读会把回复正文发给小米 MiMo API；不想发送时请把引擎切到系统朗读或关闭自动朗读。
+
+## 停止 / 停用 / 卸载
+
+- 朗读过程中：点状态栏「正在朗读」、再点一次该消息的「朗读 / 停止」，或搜索 action「停止朗读」。
+- 临时停用：把「自动朗读新回复」关掉；或把引擎切到「系统朗读」。
+- 彻底停用：Kettu 插件页关闭或卸载「AI 朗读」；卸载后系统钥匙串里的 API Key 也不会再被读取。
+
+## 工作原理
+
+1. `slot.run`（消息按钮）、`action.run`（停止）和 `session.turnEnded`（自动朗读）进入队列。
+2. `readable()` 按官方 read-aloud 的规则清洗 Markdown。
+3. `splitChunks()` 分段（每段 ≤ 2000 字）；MiMo 的 `buildRequest()` 把正文放在 `role: assistant`，可选风格放 `role: user`，`audio: { format: 'pcm16', voice }`，`stream: true`。
+4. 用 `network.open` + `network.read` 读 SSE（`choices[0].delta.audio.data` 的 base64 PCM16），纯 JS 解码拼接，按 24kHz 单声道 16 位加 WAV 头。
+5. 通过 `process.start` 启动固定的 `/bin/sh` 脚本，`process.write` 分块送 base64 WAV 到标准输入，shell 写入随机临时文件后 `afplay` 播放；出错时 `process.output` / `process.exit` 把 stderr 最后一行显示成 toast。
+6. 停止时递增 generation、关闭网络句柄、清空队列，并对播放进程发 `process.kill`。
+
+### 以后扩展
+
+`main.js` 中 `engine` 分支负责选择引擎，`synthMimo` / `playJob` / `playPcm` 分开：以后接其他 TTS 厂商时，保留清洗、分段、队列、状态栏骨架，新增一个 `synthXxx` 返回 PCM 字节即可。第一版不做 LLM 口语化改写；如以后要加，可在 `readable()` 与 `splitChunks()` 之间加一层改写，`style` 设置只是传给 TTS 的发音风格指令，不是改写。
+
+## 开发与验证
+
+```sh
+npm test          # node --test test/，用假 kettu + 假 SSE/进程测逻辑
+npm run typecheck # tsc --noEmit，检查 main.js 与 plugin.json 结构
+```
+
+- `index.d.ts` 是 Kettu 本机的插件 API 类型（API 1）；升级 Kettu 后可换成本机安装目录里的最新版本。
+- `manifest.check.ts` 用类型检查校验 `plugin.json` 的字段与层级。
+- 测试不会访问网络、不启动真实 `afplay`；真实 MiMo 调用需要用户在插件设置里填自己的 API Key 后手动验证。
+- 实机检查插件：安装后可在 Kettu 里用 Reload 重载插件，检查各 view / action。
+
+## 已知限制
+
+- 目前只在 macOS 上播放（`afplay` / `say`）；其他系统会被播放进程报错提示。
+- MiMo TTS 限时免费，价格与限额以小米官方为准；本插件不做用量统计。
+- 超长回复会拆成多段，每段一次 TTS 请求，耗时与额度消耗相应增加。
+- 系统朗读兜底使用 macOS 默认系统声音，不提供系统语音选择。
+
+## License
+
+MIT

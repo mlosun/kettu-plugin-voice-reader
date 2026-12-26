@@ -1,0 +1,29 @@
+# AGENTS.md
+
+Kettu 插件「AI 朗读」（清单名 `voice-reader`）。改代码前先读 `README.md` 和 `plugin.json`；Kettu 插件 API 以本目录 `index.d.ts` 为准（沙盒里只有全局 `kettu`，没有 Node API）。
+
+## 目录
+
+- `plugin.json`：清单，权限保持最小（`network:api.xiaomimimo.com`、`process.run`、`sessions.summary`、`sessions.content`），不要加 `files.*`。
+- `sh.kettu/main.js`：全部插件逻辑（纯函数在上，事件接线在下）。
+- `test/main.test.mjs`：`node --test`，用假 `kettu`、假 SSE 与假进程，不联网、不真正播放。
+- `sh.kettu/speaker.svg`、`assets/icon.png`：消息按钮/状态栏图标与插件图标。
+- `index.d.ts`、`manifest.check.ts`、`tsconfig.json`：类型与清单结构检查。
+
+## 命令
+
+```sh
+npm test
+npm run typecheck
+```
+
+## 约定
+
+- 不要提交真实 API Key。Key 是 `secret` 设置，只存在系统钥匙串，脚本用 `settings.secret` 读取。
+- 不要打印 / toast / 日志 / 命令行参数里带回复正文或 API Key。回复文本只发往 `api.xiaomimimo.com`；播放命令是固定字符串，数据走 stdin。
+- MiMo TTS 目前限时免费，文案（manifest、README、设置说明）要如实说明，不要写「永久免费」。
+- 分段上限 2000 字是 MiMo TTS 跑偏的实测操作点；改分段逻辑要补/跑测试。
+- 新增设置项或视图时同步改 `plugin.json`，`npm run typecheck` 会检查清单结构。
+- 插件脚本不能改设置（设置是用户的），「声音」视图只提供试听，音色选择在设置页。
+- 停止逻辑必须同时：递增 `generation`、清空 `waiting`、`network.close` 活动句柄、`process.kill` 当前播放进程。
+- 第一版只换音色，不做 LLM 改写；未来接其他 TTS 时复用清洗/分段/队列骨架，新增 `synthXxx` 返回 PCM 字节。

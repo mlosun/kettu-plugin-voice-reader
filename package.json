@@ -1,0 +1,11 @@
+{
+  "name": "kettu-plugin-voice-reader",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Kettu 插件：AI 朗读——用小米 MiMo TTS 合成语音朗读 AI 回复，可切回系统 say",
+  "license": "MIT",
+  "scripts": {
+    "typecheck": "npx --yes --package typescript tsc --noEmit",
+    "test": "node --test test/"
+  }
+}
