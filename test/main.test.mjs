@@ -242,6 +242,13 @@ test('readable：去掉代码块、表格、链接地址与 Markdown 标记，�
   assert.equal(text, '标题。\n粗体 和 链接。\nfile.ts 和 foo。')
 })
 
+test('readable：去掉无外侧竖线的表格与下划线斜体，保留 snake_case', () => {
+  const { readable } = createHarness().plugin.__internals
+  const { text, code } = readable('说明\n\na | b\n--- | ---\n1 | 2\n\n_斜体_ 与 foo_bar_baz')
+  assert.equal(code, true)
+  assert.equal(text, '说明。\n斜体 与 foo_bar_baz。')
+})
+
 test('readable：只有代码的回复 text 为空且 code 为 true', () => {
   const { readable } = createHarness().plugin.__internals
   const { text, code } = readable('```bash\necho hi\n```')
@@ -274,6 +281,18 @@ test('splitChunks：超长段落按句拆分并打包到不超过上限', () => 
   for (const chunk of chunks) assert.ok(chunk.length <= 200, `chunk too long: ${chunk.length}`)
   assert.equal(chunks.join('').length, paragraph.length)
   assert.ok(chunks.every((chunk) => chunk.endsWith('。')))
+})
+
+test('splitChunks：超长英文段落按句号切分并保留句间空格', () => {
+  const { splitChunks } = createHarness().plugin.__internals
+  const paragraph = 'Hello world. '.repeat(30).trim()
+  const chunks = splitChunks(paragraph, 100)
+  assert.ok(chunks.length >= 2)
+  for (const chunk of chunks) {
+    assert.ok(chunk.length <= 100, `chunk too long: ${chunk.length}`)
+    assert.match(chunk, /\.$/)
+  }
+  assert.equal(chunks.join(' '), paragraph)
 })
 
 test('splitChunks：单个句子超过上限时按字符硬切，不拆 emoji', () => {
@@ -339,6 +358,10 @@ test('httpErrorMessage：状态码映射成用户文案，400 带接口说明', 
   assert.equal(httpErrorMessage(503, '', 'zh-CN'), 'MiMo TTS 服务暂时不可用（HTTP 503）。')
   const bad = httpErrorMessage(400, JSON.stringify({ error: { message: 'text too long' } }), 'zh-CN')
   assert.equal(bad, 'MiMo 拒绝了这次请求（HTTP 400）：text too long')
+  assert.equal(
+    httpErrorMessage(400, JSON.stringify({ error: { message: 'bad' } }), 'en'),
+    'MiMo rejected the request (HTTP 400): bad',
+  )
 })
 
 // ---------- 手动朗读（MiMo） ----------
@@ -358,6 +381,7 @@ test('slot.run 消息按钮：请求 MiMo 流式接口、拼 WAV 播放、更新
   assert.equal(requests.length, 1)
   assert.equal(requests[0].url, 'https://api.xiaomimimo.com/v1/chat/completions')
   assert.equal(requests[0].init.method, 'POST')
+  assert.equal(requests[0].init.timeoutMs, 30_000)
   assert.equal(requests[0].init.headers['api-key'], KEY)
   assert.deepEqual(requests[0].body, {
     model: 'mimo-v2.5-tts',
@@ -392,6 +416,26 @@ test('MiMo 流式 SSE：CRLF 与任意小分片边界都能正确拼接音频', 
   const process = await waitForProcess(h, 0)
   const wav = Buffer.concat(process.base64Chunks.map((chunk) => Buffer.from(chunk, 'base64')))
   assert.deepEqual(wav, wavOf(pcm))
+  await h.exitProcess(process)
+  await waitForStatusCleared(h)
+})
+
+test('MiMo 流式 SSE：连续空读会中断并提示，不无限挂起', async () => {
+  const h = createHarness()
+  h.pushResponse({ status: 200, chunks: ['', '', 'x'] })
+  await h.emit('slot.run', { ...MESSAGE, text: '空流' })
+  await waitFor(() => h.state.toasts.length > 0, 'stream broken toast')
+  assert.deepEqual(h.state.toasts[0], { text: 'MiMo TTS 返回的音频流中断了。', tone: 'danger' })
+  assert.equal(h.state.processes.length, 0)
+  await waitForStatusCleared(h)
+})
+
+test('API Key 首尾空白会去掉后再发请求', async () => {
+  const h = createHarness({ key: `  ${KEY}\n` })
+  h.pushResponse({ status: 200, text: makeSse([[1]]) })
+  await h.emit('slot.run', { ...MESSAGE, text: '你好' })
+  const process = await waitForProcess(h, 0)
+  assert.equal(h.requests()[0].init.headers['api-key'], KEY)
   await h.exitProcess(process)
   await waitForStatusCleared(h)
 })
@@ -447,6 +491,60 @@ test('朗读中途停止：关闭挂起的音频流，不启动播放进程也�
   await new Promise((resolve) => setTimeout(resolve, 10))
   assert.equal(h.state.processes.length, 0)
   assert.equal(h.state.toasts.length, 0)
+})
+
+test('新点击会取代旧任务：挂起的旧合成被关闭，只保留最后一次朗读', async () => {
+  const h = createHarness()
+  h.pushResponse({ status: 200, hang: true })
+  h.pushResponse({ status: 200, text: makeSse([[4, 5]]) })
+  await h.emit('slot.run', { ...MESSAGE, text: '旧任务' })
+  await waitFor(() => {
+    const entry = [...h.state.handles.values()][0]
+    return entry && entry.waiters.length > 0
+  }, 'old task waiting')
+
+  const second = await h.emit('slot.run', { ...MESSAGE, text: '新任务' })
+  assert.deepEqual(second, { notice: '开始朗读' })
+  const process = await waitForProcess(h, 0)
+  await waitFor(() => [...h.state.handles.values()].every((entry) => entry.closed), 'old handle closed')
+  assert.equal(h.state.processes.length, 1)
+  assert.equal(h.state.toasts.length, 0)
+  await h.exitProcess(process)
+  await waitForStatusCleared(h)
+})
+
+test('并发点击朗读：旧任务立即失效，只保留一个在播进程', async () => {
+  const h = createHarness()
+  h.pushResponse({ status: 200, text: makeSse([[1]]) })
+  h.pushResponse({ status: 200, text: makeSse([[2]]) })
+  const [first, second] = await Promise.all([
+    h.emit('slot.run', { ...MESSAGE, text: '先点的' }),
+    h.emit('slot.run', { ...MESSAGE, text: '后点的' }),
+  ])
+  assert.deepEqual(first, { notice: '开始朗读' })
+  assert.deepEqual(second, { notice: '开始朗读' })
+  await waitFor(() => h.state.processes.some((process) => !process.killed), 'one live process')
+  await new Promise((resolve) => setTimeout(resolve, 10))
+  const live = h.state.processes.filter((process) => !process.killed)
+  assert.equal(live.length, 1)
+  await waitFor(() => live[0].endWritten, 'live process stdin end')
+  await h.exitProcess(live[0])
+  await waitForStatusCleared(h)
+})
+
+test('播放失败时取消预取的下一段并清空队列', async () => {
+  const h = createHarness()
+  h.pushResponse({ status: 200, text: makeSse([[1]]) })
+  h.pushResponse({ status: 200, hang: true })
+  await h.emit('slot.run', { ...MESSAGE, text: '第一段\n第二段' })
+  const process = await waitForProcess(h, 0)
+  await waitFor(() => [...h.state.handles.values()].some((entry) => entry.waiters.length > 0), 'prefetched stream')
+  await h.exitProcess(process, 1)
+  await waitFor(() => h.state.toasts.length > 0, 'play failure toast')
+  assert.match(h.state.toasts[0].text, /^播放失败：/)
+  await waitFor(() => [...h.state.handles.values()].every((entry) => entry.closed), 'all handles closed')
+  await waitForStatusCleared(h)
+  assert.equal(h.state.processes.length, 1)
 })
 
 test('只有代码的回复：按钮给提示，不发请求', async () => {

@@ -8,6 +8,7 @@ Kettu 插件「AI 朗读」（清单名 `voice-reader`）。改代码前先读 `
 - `sh.kettu/main.js`：全部插件逻辑（纯函数在上，事件接线在下）。
 - `test/main.test.mjs`：`node --test`，用假 `kettu`、假 SSE 与假进程，不联网、不真正播放。
 - `sh.kettu/speaker.svg`、`assets/icon.png`：消息按钮/状态栏图标与插件图标。
+- `.kettu/listing.json`：Marketplace 发布用的英文兜底名称/简介、中文 locale、标签与示例文案。
 - `index.d.ts`、`manifest.check.ts`、`tsconfig.json`：类型与清单结构检查。
 
 ## 命令
@@ -25,5 +26,5 @@ npm run typecheck
 - 分段上限 2000 字是 MiMo TTS 跑偏的实测操作点；改分段逻辑要补/跑测试。
 - 新增设置项或视图时同步改 `plugin.json`，`npm run typecheck` 会检查清单结构。
 - 插件脚本不能改设置（设置是用户的），「声音」视图只提供试听，音色选择在设置页。
-- 停止逻辑必须同时：递增 `generation`、清空 `waiting`、`network.close` 活动句柄、`process.kill` 当前播放进程。
+- 停止逻辑必须同时：递增 `generation`（含 `invalidate()`）、清空 `waiting`、`network.close` 活动句柄、`process.kill` 当前播放进程。新任务开始前也要 `invalidate()`，避免并发点击共享同一个 token。
 - 第一版只换音色，不做 LLM 改写；未来接其他 TTS 时复用清洗/分段/队列骨架，新增 `synthXxx` 返回 PCM 字节。

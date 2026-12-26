@@ -216,7 +216,17 @@ function readable(markdown) {
     .replace(/\r\n?/g, '\n')
     .replace(/<!--[\s\S]*?-->/g, ' ')
     .split('\n')
-  for (const line of lines) {
+  /** @type {Set<number>} */
+  const tableRows = new Set()
+  const tableDelimiter = /^\s*\|?\s*:?-{3,}:?\s*(?:\|\s*:?-{3,}:?\s*)+\|?\s*$/
+  for (let i = 1; i < lines.length; i++) {
+    if (!tableDelimiter.test(lines[i]) || !lines[i - 1].includes('|')) continue
+    tableRows.add(i - 1)
+    tableRows.add(i)
+    for (let j = i + 1; j < lines.length && lines[j].includes('|'); j++) tableRows.add(j)
+  }
+  for (let i = 0; i < lines.length; i++) {
+    const line = lines[i]
     const mark = /^\s*(?:>\s*)*(`{3,}|~{3,}|\${2})/.exec(line)?.[1]
     if (fence !== null) {
       if (mark && mark[0] === fence[0] && mark.length >= fence.length) fence = null
@@ -228,7 +238,7 @@ function readable(markdown) {
       if (!rest.includes(mark)) fence = mark
       continue
     }
-    if (/^\s*\|.*\|\s*$/.test(line)) {
+    if (tableRows.has(i)) {
       code = true
       continue
     }
@@ -252,6 +262,7 @@ function readable(markdown) {
           (_all, before, path) => `${before}${lastPart(path)}`,
         )
         .replace(/(\*\*\*|\*\*|~~|\*|__)(?=\S)([\s\S]*?\S)\1/g, '$2')
+        .replace(/(?<![\p{L}\p{N}_])_(?=\S)([^_\n]*?\S)_(?![\p{L}\p{N}_])/gu, '$1')
         .replace(/\[\^[^\]]+\]/g, '')
         .replace(/\\([\\`*_{}[\]()#+.!~>|-])/g, '$1')
         .replace(/[\u{1F000}-\u{1FAFF}\u{2190}-\u{21FF}\u{2300}-\u{27BF}\u{2B00}-\u{2BFF}\uFE0F\u200D]/gu, ' ')
@@ -298,6 +309,27 @@ function joinSentences(left, right) {
 }
 
 /**
+ * 按句末标点切分句子（英文句号后需有空白或到结尾）。
+ * @param {string} paragraph
+ * @returns {string[]}
+ */
+function sentenceParts(paragraph) {
+  /** @type {string[]} */
+  const parts = []
+  let start = 0
+  for (let i = 0; i < paragraph.length; i++) {
+    const char = paragraph[i]
+    const endsSentence =
+      '。！？!?；;'.includes(char) || (char === '.' && (i + 1 === paragraph.length || /\s/.test(paragraph[i + 1])))
+    if (!endsSentence) continue
+    parts.push(paragraph.slice(start, i + 1))
+    start = i + 1
+  }
+  if (start < paragraph.length) parts.push(paragraph.slice(start))
+  return parts.map((part) => part.trim()).filter(Boolean)
+}
+
+/**
  * 按段落切分，每段不超过 max（默认 2000 字）；超长段落再按句子切成多段，仍超长则硬切。
  * MiMo TTS 是 LLM 驱动的，长文本会跑偏：实测约 3000 字还行，约 10000 字开始乱说。
  * @param {string} text
@@ -315,7 +347,7 @@ function splitChunks(text, max = MAX_CHUNK) {
       chunks.push(trimmed)
       continue
     }
-    const sentences = trimmed.split(/(?<=[。！？!?；;])/).map((part) => part.trim()).filter(Boolean)
+    const sentences = sentenceParts(trimmed)
     /** @type {string[]} */
     const pieces = []
     for (const sentence of sentences.length > 0 ? sentences : [trimmed]) {
@@ -493,7 +525,8 @@ function httpErrorMessage(status, body, locale) {
   if (status >= 500) return say('server', { status })
   if (status === 400) {
     const detail = errorDetail(body)
-    return `${say('badRequest', { status })}${detail ? `：${detail}` : ''}`
+    const separator = locale === 'zh-CN' ? '：' : ': '
+    return `${say('badRequest', { status })}${detail ? `${separator}${detail}` : ''}`
   }
   return say('http', { status })
 }
@@ -536,10 +569,15 @@ async function voiceOf() {
   return typeof value === 'string' && MIMO_VOICES.some((voice) => voice.id === value) ? value : DEFAULT_VOICE
 }
 
+/** @returns {Promise<string | null>} */
+async function apiKeyOf() {
+  const key = await kettu.call('settings.secret', 'apiKey')
+  return typeof key === 'string' && key.trim() !== '' ? key.trim() : null
+}
+
 /** @returns {Promise<boolean>} */
 async function hasKey() {
-  const key = await kettu.call('settings.secret', 'apiKey')
-  return typeof key === 'string' && key.trim() !== ''
+  return (await apiKeyOf()) !== null
 }
 
 /** @returns {Promise<PluginLocale>} */
@@ -580,23 +618,32 @@ function closeActiveNetwork() {
 }
 
 /**
+ * 让当前播放与在途请求失效：递增 generation、关闭音频句柄、结束并终止当前进程。
+ * 不修改任务队列，由 stop 与 startJob 各自决定；返回终止进程的请求（若有）。
+ * @returns {Promise<unknown> | null}
+ */
+function invalidate() {
+  generation += 1
+  closeActiveNetwork()
+  const run = currentRun
+  currentRun = null
+  if (!run) return null
+  run.stopped = true
+  run.finish({ stopped: true })
+  return kettu.call('process.kill', { id: run.id }).catch(() => {})
+}
+
+/**
  * 停止当前播放并清空队列。
  * @returns {Promise<boolean>} 之前是否确实有东西在朗读或排队
  */
 async function stop() {
-  generation += 1
   const had = playingJob !== null || currentRun !== null || waiting.length > 0
-  waiting = []
   playingJob = null
-  closeActiveNetwork()
-  const run = currentRun
-  currentRun = null
-  if (run) {
-    run.stopped = true
-    run.finish({ stopped: true })
-    await kettu.call('process.kill', { id: run.id }).catch(() => {})
-  }
+  waiting = []
+  const killing = invalidate()
   await show()
+  if (killing) await killing
   return had
 }
 
@@ -631,6 +678,31 @@ function trackRun(started) {
 }
 
 /**
+ * 启动一个播放进程并跟踪它；任务在启动前后失效时立即结束它。
+ * @param {import('../index').PluginProgram} program
+ * @param {number} token
+ * @param {(key: string, values?: Record<string, string | number>) => string} say
+ * @returns {Promise<{ run: Run, promise: Promise<PlayResult> } | null>}
+ */
+async function startTracked(program, token, say) {
+  if (token !== generation) return null
+  let started
+  try {
+    started = await kettu.call('process.start', program)
+  } catch (error) {
+    throw new Error(say('playFailed', { why: reason(error) }))
+  }
+  const tracked = trackRun(started)
+  if (token !== generation) {
+    tracked.run.stopped = true
+    tracked.run.finish({ stopped: true })
+    await kettu.call('process.kill', { id: tracked.run.id }).catch(() => {})
+    return null
+  }
+  return tracked
+}
+
+/**
  * 启动 afplay（通过固定的 sh 脚本把标准输入写成临时 WAV），分块送入 WAV 字节。
  * @param {Uint8Array} pcm
  * @param {number} token
@@ -638,20 +710,9 @@ function trackRun(started) {
  * @returns {Promise<PlayResult>}
  */
 async function playPcm(pcm, token, say) {
-  if (token !== generation) return { stopped: true }
-  let started
-  try {
-    started = await kettu.call('process.start', { command: '/bin/sh', args: ['-c', PLAY_SCRIPT] })
-  } catch (error) {
-    throw new Error(say('playFailed', { why: reason(error) }))
-  }
-  const { run, promise } = trackRun(started)
-  if (token !== generation) {
-    run.stopped = true
-    run.finish({ stopped: true })
-    await kettu.call('process.kill', { id: run.id }).catch(() => {})
-    return { stopped: true }
-  }
+  const tracked = await startTracked({ command: '/bin/sh', args: ['-c', PLAY_SCRIPT] }, token, say)
+  if (!tracked) return { stopped: true }
+  const { run, promise } = tracked
   const wav = wavBytes(pcm)
   try {
     let sent = 0
@@ -683,20 +744,9 @@ async function playPcm(pcm, token, say) {
  * @returns {Promise<PlayResult>}
  */
 async function playSay(text, token, say) {
-  if (token !== generation) return { stopped: true }
-  let started
-  try {
-    started = await kettu.call('process.start', { command: 'say', args: ['-f', '-'] })
-  } catch (error) {
-    throw new Error(say('playFailed', { why: reason(error) }))
-  }
-  const { run, promise } = trackRun(started)
-  if (token !== generation) {
-    run.stopped = true
-    run.finish({ stopped: true })
-    await kettu.call('process.kill', { id: run.id }).catch(() => {})
-    return { stopped: true }
-  }
+  const tracked = await startTracked({ command: 'say', args: ['-f', '-'] }, token, say)
+  if (!tracked) return { stopped: true }
+  const { run, promise } = tracked
   try {
     await kettu.call('process.write', { id: run.id, text, end: true })
   } catch (error) {
@@ -721,7 +771,7 @@ async function synthMimo(text, job, token) {
   if (token !== generation) throw new Error('stopped')
   const locale = await localeOf()
   const say = words(locale)
-  const key = await kettu.call('settings.secret', 'apiKey')
+  const key = await apiKeyOf()
   if (!key) throw new Error(say('noKey'))
   const voice = job.voice ?? (await voiceOf())
   const styleValue = await kettu.call('settings.get', 'style')
@@ -753,9 +803,16 @@ async function synthMimo(text, job, token) {
   try {
     if (opened.status < 200 || opened.status >= 300) {
       let detail = ''
+      let empties = 0
       try {
-        for (let i = 0; i < 6; i++) {
+        for (let i = 0; i < 4; i++) {
           const part = await kettu.call('network.read', handle)
+          if (part.data === '' && !part.done) {
+            empties += 1
+            if (empties >= 2) break
+            continue
+          }
+          empties = 0
           detail += part.data
           if (part.done || detail.length > 4096) break
         }
@@ -820,6 +877,7 @@ async function synthMimo(text, job, token) {
       }
     }
 
+    let emptyReads = 0
     for (;;) {
       if (token !== generation) throw new Error('stopped')
       let part
@@ -829,6 +887,12 @@ async function synthMimo(text, job, token) {
         if (token !== generation) throw new Error('stopped')
         throw new Error(say('streamBroken'))
       }
+      if (part.data === '' && !part.done) {
+        emptyReads += 1
+        if (emptyReads >= 2) throw new Error(say('streamBroken'))
+        continue
+      }
+      emptyReads = 0
       consume(part.data, part.done)
       if (part.done) break
     }
@@ -899,25 +963,28 @@ async function playJob(job, token) {
  * @param {Job} job
  */
 async function startJob(job) {
-  playingJob = job
+  // 每个任务拿新的 token；即使有并发点击/排队竞争，旧任务也会立刻失效
+  invalidate()
   const token = generation
+  playingJob = job
   await show()
-  let failed = false
+  /** @type {string | null} */
+  let problem = null
   try {
     await playJob(job, token)
   } catch (error) {
-    if (token === generation) {
-      failed = true
-      waiting = []
-      await kettu.call('ui.toast', reason(error).slice(0, 300), 'danger')
-    }
+    if (token === generation) problem = reason(error)
   }
   if (token !== generation || playingJob !== job) return
-  playingJob = null
-  if (failed) {
+  if (problem !== null) {
+    waiting = []
+    invalidate()
+    playingJob = null
+    await kettu.call('ui.toast', problem.slice(0, 300), 'danger').catch(() => {})
     await show()
     return
   }
+  playingJob = null
   const next = waiting.shift()
   if (next) {
     void startJob(next)

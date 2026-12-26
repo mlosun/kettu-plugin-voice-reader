@@ -5,6 +5,21 @@
   "version": "0.1.0",
   "description": "用小米 MiMo TTS 朗读 AI 回复；文本发往小米，限时免费。",
   "license": "MIT",
+  "author": {
+    "name": "mlosun",
+    "url": "https://github.com/mlosun"
+  },
+  "homepage": "https://github.com/mlosun/kettu-plugin-voice-reader",
+  "repository": "https://github.com/mlosun/kettu-plugin-voice-reader",
+  "keywords": [
+    "kettu",
+    "tts",
+    "read aloud",
+    "speech",
+    "voice",
+    "mimo",
+    "accessibility"
+  ],
   "extensions": {
     "sh.kettu": {
       "format": 1,

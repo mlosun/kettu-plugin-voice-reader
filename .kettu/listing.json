@@ -1,0 +1,16 @@
+{
+  "language": "en",
+  "name": "AI Read Aloud",
+  "description": "Read AI replies with Xiaomi MiMo TTS or the system voice.",
+  "tags": ["tts", "read-aloud", "voice", "speech", "mimo", "accessibility"],
+  "examples": {
+    "en": ["Read this reply aloud.", "Stop reading aloud."],
+    "zh-CN": ["朗读这条回复。", "停止朗读。"]
+  },
+  "locales": {
+    "zh-CN": {
+      "name": "AI 朗读",
+      "description": "用小米 MiMo TTS 朗读 AI 回复，可切回系统声音。"
+    }
+  }
+}
