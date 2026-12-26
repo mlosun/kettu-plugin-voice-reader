@@ -54,7 +54,7 @@ function createHarness(options = {}) {
   const calls = []
   const state = {
     locale: options.locale ?? 'zh-CN',
-    settings: { engine: 'mimo', voice: '冰糖', style: '', auto: false, ...(options.settings ?? {}) },
+    settings: { engine: 'mimo', voice: '冰糖', style: '', auto: false, ...options.settings },
     key: options.key === undefined ? KEY : options.key,
     openQueue: [],
     handles: new Map(),
@@ -89,13 +89,14 @@ function createHarness(options = {}) {
       if (response.throwError) throw new Error(response.throwError)
       const handle = `h${++state.handleSeq}`
       const chunks = response.chunks ?? splitEvery(response.text ?? '', response.chunkSize ?? 64)
-      state.handles.set(handle, { chunks, index: 0, closed: false, init, url, hang: response.hang === true, waiters: [] })
+      state.handles.set(handle, { chunks, index: 0, closed: false, init, url, hang: response.hang === true, readError: response.readError ?? null, waiters: [] })
       return { handle, status: response.status ?? 200, headers: response.headers ?? {}, url }
     }
     if (name === 'network.read') {
       const entry = state.handles.get(args[0])
       if (!entry) throw new Error('unknown handle')
       if (entry.closed) throw new Error('handle closed')
+      if (entry.readError) throw new Error(entry.readError)
       if (entry.hang) {
         return new Promise((resolve, reject) => {
           entry.waiters.push({ resolve, reject })
@@ -545,6 +546,16 @@ test('播放失败时取消预取的下一段并清空队列', async () => {
   await waitFor(() => [...h.state.handles.values()].every((entry) => entry.closed), 'all handles closed')
   await waitForStatusCleared(h)
   assert.equal(h.state.processes.length, 1)
+})
+
+test('读取音频流前断线：按网络失败提示', async () => {
+  const h = createHarness()
+  h.pushResponse({ status: 200, readError: 'connection cut' })
+  await h.emit('slot.run', { ...MESSAGE, text: '你好' })
+  await waitFor(() => h.state.toasts.length > 0, 'network error toast')
+  assert.deepEqual(h.state.toasts[0], { text: '连不上 MiMo TTS，请检查网络后再试。', tone: 'danger' })
+  assert.equal(h.state.processes.length, 0)
+  await waitForStatusCleared(h)
 })
 
 test('只有代码的回复：按钮给提示，不发请求', async () => {

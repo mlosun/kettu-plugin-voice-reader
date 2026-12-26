@@ -885,7 +885,7 @@ async function synthMimo(text, job, token) {
         part = await kettu.call('network.read', handle)
       } catch {
         if (token !== generation) throw new Error('stopped')
-        throw new Error(say('streamBroken'))
+        throw new Error(say(audioParts.length > 0 ? 'streamBroken' : 'network'))
       }
       if (part.data === '' && !part.done) {
         emptyReads += 1
