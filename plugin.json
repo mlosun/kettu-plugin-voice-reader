@@ -3,7 +3,7 @@
   "name": "voice-reader",
   "displayName": "AI 朗读",
   "version": "0.1.0",
-  "description": "非官方插件：用小米 MiMo TTS 把 AI 回复朗读出来，替代生硬的系统朗读音色；回复文本会发送给小米 MiMo API。MiMo TTS 目前限时免费（并非永久免费），可切回系统 say 朗读。",
+  "description": "用小米 MiMo TTS 朗读 AI 回复；文本发往小米，限时免费。",
   "license": "MIT",
   "extensions": {
     "sh.kettu": {
@@ -15,8 +15,8 @@
         "en": "AI Read Aloud"
       },
       "description": {
-        "zh-CN": "非官方插件：用小米 MiMo TTS（mimo-v2.5-tts）合成语音朗读 AI 回复；每个回复有朗读/停止按钮，可自动朗读、排队、状态栏停止，也能切回系统 say 兜底。回复文本会发送到 api.xiaomimimo.com，MiMo TTS 目前限时免费。",
-        "en": "Unofficial plugin: reads AI replies with Xiaomi MiMo TTS (mimo-v2.5-tts), with a Read/Stop button on each reply, auto-reading, a queue, a status bar stop control, and a fallback to the system voice (say). Reply text is sent to api.xiaomimimo.com; MiMo TTS is free for a limited time only."
+        "zh-CN": "用小米 MiMo TTS 朗读 AI 回复，可切回系统声音。",
+        "en": "Read AI replies with Xiaomi MiMo TTS or the system voice."
       },
       "script": "./sh.kettu/main.js",
       "api": 1,
@@ -27,8 +27,7 @@
         "sessions.content"
       ],
       "events": [
-        "session.turnEnded",
-        "settings.changed"
+        "session.turnEnded"
       ],
       "settings": [
         {
