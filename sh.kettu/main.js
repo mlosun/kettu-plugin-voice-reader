@@ -88,6 +88,7 @@ const TEXT = {
     keyHint: 'Stored in the system key store. Reply text is sent to api.xiaomimimo.com.',
     voice: 'Voice',
     auto: 'Auto read new replies',
+    announceTitle: 'Announce the session title when auto-reading',
     stopOnSend: 'Stop reading when I send a message',
     on: 'On',
     off: 'Off',
@@ -97,7 +98,8 @@ const TEXT = {
     systemVoiceDesc: 'Offline fallback using the system default voice',
     use: 'In use',
     try: 'Try',
-    from: '{title}.',
+    from: 'From {title}. ',
+    untitledSession: 'Untitled session',
     sampleZh: 'Hello, this is how a reply will sound.',
     sampleEn: 'Hello. This is how a reply will sound.',
   },
@@ -136,6 +138,7 @@ const TEXT = {
     keyHint: '只保存在系统钥匙串里；回复文本会发送到 api.xiaomimimo.com。',
     voice: '音色',
     auto: '自动朗读新回复',
+    announceTitle: '自动朗读时播报会话标题',
     stopOnSend: '发送新消息时停止朗读',
     on: '开',
     off: '关',
@@ -145,7 +148,8 @@ const TEXT = {
     systemVoiceDesc: '离线兜底，使用系统默认声音',
     use: '使用中',
     try: '试听',
-    from: '{title}。',
+    from: '来自 {title}。',
+    untitledSession: '未命名会话',
     sampleZh: '你好，回复读出来就是这个声音。',
     sampleEn: 'Hello. This is how a reply will sound.',
   },
@@ -587,6 +591,11 @@ async function hasKey() {
 /** 默认开启；老用户或未明确关闭时都按开启处理。 @returns {Promise<boolean>} */
 async function stopOnSendEnabled() {
   return (await kettu.call('settings.get', 'stopOnSend')) !== false
+}
+
+/** 默认开启：自动朗读前先报会话标题，方便分辨哪个会话在说话。 @returns {Promise<boolean>} */
+async function announceTitleEnabled() {
+  return (await kettu.call('settings.get', 'announceTitle')) !== false
 }
 
 /** @returns {Promise<PluginLocale>} */
@@ -1113,15 +1122,17 @@ kettu.on('session.turnEnded', async ({ session, outcome }) => {
     await kettu.call('ui.toast', say('noKey'), 'warning')
     return
   }
-  const about = (session.title ?? '').slice(0, 80)
+  const surfaceTitle = typeof session.title === 'string' && session.title.trim() !== '' ? session.title.trim() : say('untitledSession')
+  const about = surfaceTitle.slice(0, 80)
   const said = text || say('onlyCode')
+  const prefix = (await announceTitleEnabled()) ? say('from', { title: about }) : ''
+  const spoken = `${prefix}${said}`
   if (!playingJob) {
-    void startJob({ text: said, about })
+    void startJob({ text: spoken, about })
     return
   }
   if (waiting.length >= MOST_WAITING) return
-  const queued = about ? `${say('from', { title: about })}\n${said}` : said
-  waiting.push({ text: queued, about })
+  waiting.push({ text: spoken, about })
   await show()
 })
 
@@ -1139,6 +1150,7 @@ kettu.on('settings.changed', async ({ key }) => {
     key === 'engine' ||
     key === 'voice' ||
     key === 'auto' ||
+    key === 'announceTitle' ||
     key === 'stopOnSend'
   ) {
     await kettu.call('views.refresh', { view: 'voices' })
@@ -1151,6 +1163,7 @@ kettu.on('view.data', async ({ view, locale }) => {
   const engine = await engineOf()
   const voice = await voiceOf()
   const auto = Boolean(await kettu.call('settings.get', 'auto'))
+  const announceTitle = await announceTitleEnabled()
   const stopOnSend = await stopOnSendEnabled()
   const keySet = await hasKey()
   /** @type {ViewBadge[]} */
@@ -1181,6 +1194,12 @@ kettu.on('view.data', async ({ view, locale }) => {
       id: 'status-auto',
       title: say('auto'),
       end: auto ? say('on') : say('off'),
+      group: 'status',
+    },
+    {
+      id: 'status-announce',
+      title: say('announceTitle'),
+      end: announceTitle ? say('on') : say('off'),
       group: 'status',
     },
     {

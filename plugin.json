@@ -198,6 +198,19 @@
           "default": false
         },
         {
+          "key": "announceTitle",
+          "type": "boolean",
+          "title": {
+            "zh-CN": "自动朗读时播报会话标题",
+            "en": "Announce the session title when auto-reading"
+          },
+          "description": {
+            "zh-CN": "开启后，自动朗读回复前会先读出该回复所属的会话标题，便于多个会话同时工作时分辨声音来自哪条会话（默认开启）。",
+            "en": "When on, each auto-read reply starts with the session title, so you can tell which session is speaking when several are active (on by default)."
+          },
+          "default": true
+        },
+        {
           "key": "stopOnSend",
           "type": "boolean",
           "title": {

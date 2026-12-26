@@ -29,5 +29,6 @@ npm run typecheck
 - 停止逻辑必须同时：递增 `generation`（含 `invalidate()`）、清空 `waiting`、`network.close` 活动句柄、`process.kill` 当前播放进程。新任务开始前也要 `invalidate()`，避免并发点击共享同一个 token。
 - 发送新消息自动停止由 `session.beforeSend` 触发，默认开启（`stopOnSend` 缺省/为 null 也按开启），用户明确设为 `false` 才不打断；该 hook 只有 0.5 秒，不要在里面做耗时操作。
 - 自动朗读只读 `session.output` 中 `kind === 'reply'` 的最终回复分片（`tool` 会重置连续回复，`thinking` 忽略）；不要用 `sessions.read` 的 `assistant` 直接朗读，其中会包含工具/命令步骤。
+- 自动朗读默认先播报会话标题（`announceTitle` 缺省/null 都按开启）；标题与回复一起作为 `assistant` 文本发给 TTS。会话标题为空时用「未命名会话」代替。
 - Kettu 0.1.109 不支持动态改 `message.action` 按钮图标；朗读态用 `statusbar.item`（id `speaking`，图标 `stop.svg`、文案「停止朗读」）提示并可点击停止。
 - 第一版只换音色，不做 LLM 改写；未来接其他 TTS 时复用清洗/分段/队列骨架，新增 `synthXxx` 返回 PCM 字节。

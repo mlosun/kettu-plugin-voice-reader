@@ -13,7 +13,7 @@ Kettu 插件「AI 朗读」（清单名 `voice-reader`）：把 AI 回复交给�
 ## 功能
 
 - 每条 AI 回复的工具栏上有「朗读 / 停止」按钮（也可配合选中文字使用）；朗读时再点一次即可停止。
-- 可开启「自动朗读新回复」：每轮结束后自动朗读最后一条回复，多个会话依次排队；排队中的任务会先报会话标题。
+- 可开启「自动朗读新回复」：每轮结束后自动朗读最后一条回复，多个会话依次排队；自动朗读开头会先播报会话标题（如「来自 会话A。」），多个会话同时工作时也能听出是哪条会话；可在设置关闭「自动朗读时播报会话标题」。
 - 自动朗读只读最终回复：只取 `session.output` 里 `kind === 'reply'` 的流式分片，忽略思考过程（`thinking`）和工具/命令步骤（`tool`）。
 - 朗读时 composer 下方状态栏出现方形停止按钮和「停止朗读」，副标题显示正在朗读 / 第几段 / 排队数量（自动排队时会带会话标题），点击即可停止；开始朗读的提示也会说明再点一次喇叭可停。
 - 发送新消息自动停止：默认开启。你在朗读期间发送下一条消息时，会立即停止当前朗读并清空待播队列；可在设置里关闭「发送新消息时停止朗读」。
@@ -21,7 +21,7 @@ Kettu 插件「AI 朗读」（清单名 `voice-reader`）：把 AI 回复交给�
 - Markdown 清洗：代码块、表格、链接地址、行内代码、加粗/斜体/删除线等标记不会读出来；只有代码的回复手动点按钮会给提示，自动朗读时读一句提示。
 - 分段：按段落切分，每段最多 2000 字；超长段落按句子再切，仍超长则按字符硬切。MiMo TTS 是 LLM 驱动的，长文本会跑偏。
 - 边播边合成下一段，减少段与段之间的等待。
-- 插件页下方「声音」视图：显示引擎、API Key 是否填写、当前音色、自动朗读与发送新消息停止状态，并可逐个试听 MiMo 预置音色或系统声音。
+- 插件页下方「声音」视图：显示引擎、API Key 是否填写、当前音色、自动朗读 / 播报会话标题 / 发送新消息停止状态，并可逐个试听 MiMo 预置音色或系统声音。
 - 可切回系统朗读（macOS `say`）离线兜底；没填 API Key 时不会发任何网络请求。
 
 ## 安装
@@ -58,6 +58,7 @@ Kettu 插件「AI 朗读」（清单名 `voice-reader`）：把 AI 回复交给�
 | 音色 `voice` | 预置音色：中文 冰糖（女）、茉莉（女）、苏打（男）、白桦（男）；英文 Mia（女）、Chloe（女）、Milo（男）、Dean（男）。默认冰糖。 |
 | 朗读风格 `style` | 可选的一句自然语言（如「语速稍慢，语气温柔」），作为 `user` 消息传给 MiMo，不会被朗读；留空用默认风格。 |
 | 自动朗读新回复 `auto` | 默认关闭。开启后每轮结束自动朗读最后一条回复（只读最终回复，不读思考与工具步骤），多会话排队。 |
+| 自动朗读时播报会话标题 `announceTitle` | 默认开启。自动朗读开头先读「来自 会话标题。」，便于多个会话同时工作时分辨声音来源；关掉后不带标题。 |
 | 发送新消息时停止朗读 `stopOnSend` | 默认开启。你发送下一条消息时立即停止当前朗读并清空待播队列；关掉后发送消息不打断正在朗读的内容。 |
 
 音色在设置里选择；「声音」视图只负责查看与试听（Kettu 的设置只能由用户改，脚本不能代改）。
@@ -72,7 +73,7 @@ Kettu 插件「AI 朗读」（清单名 `voice-reader`）：把 AI 回复交给�
 | `sessions.content` | 监听 `session.output` 流式事件，只保留 `kind === 'reply'` 的最终回复分片；`thinking` 与 `tool` 内容不朗读、不保存。 |
 | `prompt.attach` | 监听 `session.beforeSend`，在用户发送下一条消息时停止当前朗读。监听不返回附加内容、不改写也不扣留消息，不查看消息文本；若关闭 `stopOnSend` 则不做任何事。 |
 
-**数据去向**：只有选择 MiMo 引擎并点击朗读 / 开启自动朗读时，清洗后的回复文本（及可选的风格指令）会 POST 到 `api.xiaomimimo.com`。API Key 只放在请求头 `api-key` 中，不写进命令、日志、状态栏或错误提示。MiMo TTS 目前限时免费（非永久免费）。
+**数据去向**：只有选择 MiMo 引擎并点击朗读 / 开启自动朗读时，清洗后的回复文本（自动朗读时含会话标题前缀、可选的风格指令）会 POST 到 `api.xiaomimimo.com`。API Key 只放在请求头 `api-key` 中，不写进命令、日志、状态栏或错误提示。MiMo TTS 目前限时免费（非永久免费）。
 
 **本地音频**：播放用系统临时目录的 WAV 文件，文件名随机（`kettu-voice-reader.XXXXXX`），播完、停止或进程退出时由 `trap` 删除。插件不读取也不写入项目文件，不需要 `files.read` / `files.write` / `files.anywhere` 权限。
 
@@ -89,7 +90,7 @@ Kettu 插件「AI 朗读」（清单名 `voice-reader`）：把 AI 回复交给�
 ## 工作原理
 
 1. `session.output` 按 entry 暂存每个会话的 `reply` 分片，`tool` 之后的连续 `reply` 才是最终回复，`thinking` 自动忽略；`slot.run`（消息按钮）、`action.run`（停止）、`session.turnEnded`（自动朗读）进入队列；`session.beforeSend`（用户发送新消息）在 `stopOnSend` 开启时触发停止。
-2. 自动朗读在 `session.turnEnded` 取走并清空捕获的最终回复；`readable()` 按官方 read-aloud 的规则清洗 Markdown。
+2. 自动朗读在 `session.turnEnded` 取走并清空捕获的最终回复；开启 `announceTitle` 时先拼接「来自 会话标题。」；`readable()` 按官方 read-aloud 的规则清洗 Markdown。
 3. `splitChunks()` 分段（每段 ≤ 2000 字）；MiMo 的 `buildRequest()` 把正文放在 `role: assistant`，可选风格放 `role: user`，`audio: { format: 'pcm16', voice }`，`stream: true`。
 4. 用 `network.open` + `network.read` 读 SSE（`choices[0].delta.audio.data` 的 base64 PCM16），纯 JS 解码拼接，按 24kHz 单声道 16 位加 WAV 头。
 5. 通过 `process.start` 启动固定的 `/bin/sh` 脚本，`process.write` 分块送 base64 WAV 到标准输入，shell 写入随机临时文件后 `afplay` 播放；出错时 `process.output` / `process.exit` 把 stderr 最后一行显示成 toast。
@@ -118,6 +119,7 @@ npm run typecheck # tsc --noEmit，检查 main.js 与 plugin.json 结构
 - 当前版本 `0.2.0`；公开 Marketplace 的脚本插件需人工审核，提交前保持 README、权限说明与限免说明准确。
 - 0.2.0 新增 `prompt.attach` 权限与 `session.beforeSend` 事件：默认在用户发送新消息时停止朗读（可在设置关闭 `stopOnSend`）。
 - 0.2.0 新增 `session.output` 事件读取最终回复（忽略思考与工具步骤），并在朗读时显示方形停止按钮。
+- 0.2.0 新增 `announceTitle` 设置（默认开启）：自动朗读前先播报会话标题，便于分辨多会话声音来源。
 - 仓库不含真实 API Key；测试只用假 key。
 
 ## 已知限制
@@ -130,7 +132,7 @@ npm run typecheck # tsc --noEmit，检查 main.js 与 plugin.json 结构
 
 ## English summary
 
-Unofficial Kettu plugin **AI Read Aloud** (`voice-reader`) that reads AI replies through Xiaomi MiMo TTS (`mimo-v2.5-tts`) and plays the resulting 24kHz PCM16 stream locally with macOS `afplay`; it can fall back to the system `say` voice. Auto-reading uses only `kind === 'reply'` chunks from `session.output`, ignoring thinking and tool/command steps. While reading, the composer status row shows a square Stop button labelled Stop reading aloud; clicking the speaker action again also stops (Kettu 0.1.109 cannot dynamically change a `message.action` icon). Sending a new message stops the current reading by default (setting `stopOnSend`). Reply text is sent to `api.xiaomimimo.com` when MiMo is selected. **MiMo TTS is free for a limited time only, not permanently**; create a pay-as-you-go API key at <https://mimo.mi.com/platform/console/api-keys> (the `sk-` key, not the `tp-` Token Plan key). Requires `network:api.xiaomimimo.com`, `process.run`, `sessions.summary`, `sessions.content` and `prompt.attach`; the API key is kept in the system key store as a secret setting. See the Chinese sections above for setup, privacy and fallback details. MIT.
+Unofficial Kettu plugin **AI Read Aloud** (`voice-reader`) that reads AI replies through Xiaomi MiMo TTS (`mimo-v2.5-tts`) and plays the resulting 24kHz PCM16 stream locally with macOS `afplay`; it can fall back to the system `say` voice. Auto-reading uses only `kind === 'reply'` chunks from `session.output`, ignoring thinking and tool/command steps. Auto-reads announce the session title first (setting `announceTitle`, on by default) so you can tell which session is speaking. While reading, the composer status row shows a square Stop button labelled Stop reading aloud; clicking the speaker action again also stops (Kettu 0.1.109 cannot dynamically change a `message.action` icon). Sending a new message stops the current reading by default (setting `stopOnSend`). Reply text is sent to `api.xiaomimimo.com` when MiMo is selected. **MiMo TTS is free for a limited time only, not permanently**; create a pay-as-you-go API key at <https://mimo.mi.com/platform/console/api-keys> (the `sk-` key, not the `tp-` Token Plan key). Requires `network:api.xiaomimimo.com`, `process.run`, `sessions.summary`, `sessions.content` and `prompt.attach`; the API key is kept in the system key store as a secret setting. See the Chinese sections above for setup, privacy and fallback details. MIT.
 
 ## License
 

@@ -54,7 +54,7 @@ function createHarness(options = {}) {
   const calls = []
   const state = {
     locale: options.locale ?? 'zh-CN',
-    settings: { engine: 'mimo', voice: '冰糖', style: '', auto: false, stopOnSend: true, ...options.settings },
+    settings: { engine: 'mimo', voice: '冰糖', style: '', auto: false, announceTitle: true, stopOnSend: true, ...options.settings },
     key: options.key === undefined ? KEY : options.key,
     openQueue: [],
     handles: new Map(),
@@ -643,11 +643,10 @@ test('自动朗读：开关关闭、失败回合、子会话、已归档都不�
   assert.equal(h.state.sessionsRead.length, 0)
 })
 
-test('自动朗读：多个会话排队，排队任务前带上会话标题', async () => {
+test('自动朗读：多个会话排队，每条都先播报会话标题', async () => {
   const h = createHarness({ settings: { auto: true } })
   h.pushResponse({ status: 200, text: makeSse([[1]]) })
   h.pushResponse({ status: 200, text: makeSse([[2]]) })
-  h.pushResponse({ status: 200, text: makeSse([[3]]) })
   const sessionA = { id: 'a', title: '会话A', parentId: null, archived: false }
   const sessionB = { id: 'b', title: '会话B', parentId: null, archived: false }
 
@@ -658,7 +657,7 @@ test('自动朗读：多个会话排队，排队任务前带上会话标题', as
   })
   await h.emit('session.turnEnded', { session: sessionA, outcome: 'end_turn', durationMs: 1 })
   const p0 = await waitForProcess(h, 0)
-  assert.equal(h.requests()[0].body.messages.at(-1).content, '第一条回复。')
+  assert.equal(h.requests()[0].body.messages.at(-1).content, '来自 会话A。第一条回复。')
 
   await h.emit('session.output', {
     sessionId: 'b',
@@ -666,26 +665,39 @@ test('自动朗读：多个会话排队，排队任务前带上会话标题', as
     chunks: [{ entry: 'b1', kind: 'reply', text: '第二条回复' }],
   })
   await h.emit('session.turnEnded', { session: sessionB, outcome: 'end_turn', durationMs: 1 })
-  const queuedItem = h.state.ui[h.state.ui.length - 1].item
-  assert.match(queuedItem.detail, /还有 1 条待朗读/)
+  await waitFor(() => /还有 1 条待朗读/.test(h.state.ui[h.state.ui.length - 1].item.detail), 'queued')
 
   await h.exitProcess(p0)
   const p1 = await waitForProcess(h, 1)
-  // 第二段（“第二条回复。”）在第一段播放期间就已预合成
-  await waitFor(() => h.requests().length === 3, 'three requests')
+  await waitFor(() => h.requests().length === 2, 'two requests')
   const requests = h.requests()
-  assert.equal(requests[1].body.messages.at(-1).content, '会话B。')
-  assert.equal(requests[2].body.messages.at(-1).content, '第二条回复。')
+  assert.equal(requests[1].body.messages.at(-1).content, '来自 会话B。第二条回复。')
   assert.equal(p1.command, '/bin/sh')
+  const playingItem = h.state.ui[h.state.ui.length - 1].item
+  assert.equal(playingItem.text, '停止朗读')
+  assert.match(playingItem.detail, /会话B/)
   await h.exitProcess(p1)
-  const p2 = await waitForProcess(h, 2)
-  const secondChunkItem = h.state.ui[h.state.ui.length - 1].item
-  assert.equal(secondChunkItem.text, '停止朗读')
-  assert.match(secondChunkItem.detail, /会话B/)
-  assert.match(secondChunkItem.detail, /第 2\/2 段/)
-  await h.exitProcess(p2)
   await waitForStatusCleared(h)
   assert.equal(h.state.toasts.length, 0)
+})
+
+test('关闭播报会话标题后，自动朗读不带标题', async () => {
+  const h = createHarness({ settings: { auto: true, announceTitle: false } })
+  h.pushResponse({ status: 200, text: makeSse([[1]]) })
+  await h.emit('session.output', {
+    sessionId: 's',
+    origin: 'user',
+    chunks: [{ entry: 'r1', kind: 'reply', text: '回复' }],
+  })
+  await h.emit('session.turnEnded', {
+    session: { id: 's', title: '会话', parentId: null, archived: false },
+    outcome: 'end_turn',
+    durationMs: 1,
+  })
+  const process = await waitForProcess(h, 0)
+  assert.equal(h.requests()[0].body.messages.at(-1).content, '回复。')
+  await h.exitProcess(process)
+  await waitForStatusCleared(h)
 })
 
 test('自动朗读只读最终回复，忽略思考过程与工具命令步骤', async () => {
@@ -711,7 +723,7 @@ test('自动朗读只读最终回复，忽略思考过程与工具命令步骤',
   })
   const process = await waitForProcess(h, 0)
   const body = h.requests()[0].body
-  assert.deepEqual(body.messages, [{ role: 'assistant', content: '最终回复。' }])
+  assert.deepEqual(body.messages, [{ role: 'assistant', content: '来自 会话。最终回复。' }])
   const raw = JSON.stringify(body)
   for (const ignored of ['思考过程不要读', '继续思考也不要读', 'input: ls -la', '中途说明不要读', '草稿', 'README']) {
     assert.equal(raw.includes(ignored), false, `should not read ${ignored}`)
@@ -741,7 +753,7 @@ test('自动朗读：多个连续 reply 分片与 entry 正确拼接和更新', 
   const process = await waitForProcess(h, 0)
   await waitFor(() => h.requests().length === 2, 'two reply chunks requested')
   const contents = h.requests().map((request) => request.body.messages.at(-1).content)
-  assert.deepEqual(contents, ['第一段继续。', '第二段。'])
+  assert.deepEqual(contents, ['来自 会话。第一段继续。', '第二段。'])
   await h.exitProcess(process)
   await waitForStatusCleared(h)
 })
@@ -762,7 +774,7 @@ test('自动朗读：只有代码的回复会朗读一句提示', async () => {
   const p = await waitForProcess(h, 0)
   assert.equal(
     h.requests()[0].body.messages.at(-1).content,
-    '这条回复是代码，没有朗读。',
+    '来自 会话。这条回复是代码，没有朗读。',
   )
   await h.exitProcess(p)
   await waitForStatusCleared(h)
@@ -869,7 +881,7 @@ test('修改音色设置会停止当前朗读并刷新声音页', async () => {
 test('view.data：展示状态与 8 个 MiMo 音色、兜底系统声音', async () => {
   const h = createHarness({ settings: { voice: '茉莉', auto: true } })
   const view = await h.emit('view.data', { view: 'voices', locale: 'zh-CN', params: {} })
-  assert.equal(view.rows.filter((row) => row.group === 'status').length, 5)
+  assert.equal(view.rows.filter((row) => row.group === 'status').length, 6)
   assert.equal(view.rows.filter((row) => row.group === 'mimo').length, 8)
   assert.equal(view.rows.filter((row) => row.group === 'system').length, 1)
   assert.deepEqual(view.groups.map((group) => group.id), ['status', 'mimo', 'system'])
@@ -879,6 +891,8 @@ test('view.data：展示状态与 8 个 MiMo 音色、兜底系统声音', async
   assert.equal(autoRow.end, '开')
   const stopRow = view.rows.find((row) => row.id === 'status-stop-send')
   assert.equal(stopRow.end, '开')
+  const announceRow = view.rows.find((row) => row.id === 'status-announce')
+  assert.equal(announceRow.end, '开')
   const jasmine = view.rows.find((row) => row.id === 'mimo:茉莉')
   assert.deepEqual(jasmine.badges, [{ text: '使用中', tone: 'success' }])
   assert.equal(jasmine.subtitle, '中文 · 女声')
