@@ -89,7 +89,7 @@ Kettu 插件「AI 朗读」（清单名 `voice-reader`）：把 AI 回复交给�
 
 ## 工作原理
 
-1. `session.output` 按 entry 暂存每个会话的 `reply` 分片，`tool` 之后的连续 `reply` 才是最终回复，`thinking` 自动忽略；`slot.run`（消息按钮）、`action.run`（停止）、`session.turnEnded`（自动朗读）进入队列；`session.beforeSend`（用户发送新消息）在 `stopOnSend` 开启时触发停止。
+1. `session.output` 按 entry 暂存每个会话的 `reply` 分片，`tool` 之后的连续 `reply` 才是最终回复，`thinking` 自动忽略；`slot.run`（消息按钮）、`action.run`（停止）、`session.turnEnded`（自动朗读）进入队列；`session.beforeSend`（用户发送新消息）在 `stopOnSend` 开启时触发停止，并递增 `sendEpoch` 跳过于收尾中的旧自动朗读。
 2. 自动朗读在 `session.turnEnded` 取走并清空捕获的最终回复；开启 `announceTitle` 时先拼接「来自 会话标题。」；`readable()` 按官方 read-aloud 的规则清洗 Markdown。
 3. `splitChunks()` 分段（每段 ≤ 2000 字）；MiMo 的 `buildRequest()` 把正文放在 `role: assistant`，可选风格放 `role: user`，`audio: { format: 'pcm16', voice }`，`stream: true`。
 4. 用 `network.open` + `network.read` 读 SSE（`choices[0].delta.audio.data` 的 base64 PCM16），纯 JS 解码拼接，按 24kHz 单声道 16 位加 WAV 头。
@@ -117,6 +117,7 @@ npm run typecheck # tsc --noEmit，检查 main.js 与 plugin.json 结构
 - 用 `marketplace_check` 检查本目录：结构、文件大小、权限、图标、敏感信息与 `.kettu/listing.json` 文案长度。
 - `.kettu/listing.json` 提供英文兜底名称/一句话简介、中文 locale、标签与示例；截图未附（可选），可在发布页补。
 - 当前版本 `0.2.0`；公开 Marketplace 的脚本插件需人工审核，提交前保持 README、权限说明与限免说明准确。
+- 发布说明见 `CHANGELOG.md` 的 0.2.0 段落，可直接粘贴到发布页的更新说明。
 - 0.2.0 新增 `prompt.attach` 权限与 `session.beforeSend` 事件：默认在用户发送新消息时停止朗读（可在设置关闭 `stopOnSend`）。
 - 0.2.0 新增 `session.output` 事件读取最终回复（忽略思考与工具步骤），并在朗读时显示方形停止按钮。
 - 0.2.0 新增 `announceTitle` 设置（默认开启）：自动朗读前先播报会话标题，便于分辨多会话声音来源。
@@ -129,6 +130,7 @@ npm run typecheck # tsc --noEmit，检查 main.js 与 plugin.json 结构
 - 超长回复会拆成多段，每段一次 TTS 请求，耗时与额度消耗相应增加。
 - 系统朗读兜底使用 macOS 默认系统声音，不提供系统语音选择。
 - Kettu 0.1.109 的插件 API 不能动态切换 `message.action` 按钮的图标（按钮只在 `slot.run` 未返回时显示忙碌态且不能再点）；所以朗读时改为在 composer 下方显示方形停止图标 +「停止朗读」按钮，同时原喇叭按钮再点一次仍可停止。
+- `stopOnSend` 使用 `prompt.attach` 监听 `session.beforeSend`；向一个正在运行的回合追加/注入消息时，Kettu 只把这个事件发给有 `prompt.rewrite` 权限的插件，所以该特殊场景不会打断无关会话的手动朗读。普通的发送下一条消息会正常停止。
 
 ## English summary
 

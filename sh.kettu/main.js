@@ -273,7 +273,10 @@ function readable(markdown) {
         .replace(/(?<![\p{L}\p{N}_])_(?=\S)([^_\n]*?\S)_(?![\p{L}\p{N}_])/gu, '$1')
         .replace(/\[\^[^\]]+\]/g, '')
         .replace(/\\([\\`*_{}[\]()#+.!~>|-])/g, '$1')
-        .replace(/[\u{1F000}-\u{1FAFF}\u{2190}-\u{21FF}\u{2300}-\u{27BF}\u{2B00}-\u{2BFF}\uFE0F\u200D]/gu, ' ')
+        .replace(
+          /(?:[\u{1F000}-\u{1FAFF}\u{2190}-\u{21FF}\u{2300}-\u{27BF}\u{2B00}-\u{2BFF}]|\uFE0F|\u200D)/gu,
+          ' ',
+        )
         .replace(/[ \t]+/g, ' ')
         .replace(/ (?=[，。；：、！？,.;:!?）)])/g, '')
         .trim()
@@ -560,6 +563,8 @@ let playingJob = null
 let waiting = []
 /** 每次停止或新任务递增；旧任务醒来看到不一致就安静退出。 */
 let generation = 0
+/** 用户发送消息的序号；收尾中的旧自动朗读醒来发现递增了就不再开始。 */
+let sendEpoch = 0
 /** @type {Run | null} */
 let currentRun = null
 /** @type {Set<string>} */
@@ -631,7 +636,7 @@ async function show() {
 
 /** 关闭所有正在等待的音频网络句柄，让挂起的 network.read 尽快失败。 */
 function closeActiveNetwork() {
-  for (const handle of [...activeHandles]) {
+  for (const handle of activeHandles) {
     activeHandles.delete(handle)
     void kettu.call('network.close', handle).catch(() => {})
   }
@@ -1111,6 +1116,7 @@ function takeCapturedReply(sessionId) {
 kettu.on('session.output', captureOutput)
 
 kettu.on('session.turnEnded', async ({ session, outcome }) => {
+  const epoch = sendEpoch
   const reply = takeCapturedReply(session.id)
   if (outcome !== 'end_turn' || session.parentId || session.archived) return
   if (!(await kettu.call('settings.get', 'auto'))) return
@@ -1127,6 +1133,7 @@ kettu.on('session.turnEnded', async ({ session, outcome }) => {
   const said = text || say('onlyCode')
   const prefix = (await announceTitleEnabled()) ? say('from', { title: about }) : ''
   const spoken = `${prefix}${said}`
+  if (epoch !== sendEpoch) return
   if (!playingJob) {
     void startJob({ text: spoken, about })
     return
@@ -1138,6 +1145,7 @@ kettu.on('session.turnEnded', async ({ session, outcome }) => {
 
 kettu.on('session.beforeSend', async () => {
   if (!(await stopOnSendEnabled())) return
+  sendEpoch += 1
   if (playingJob !== null || currentRun !== null || waiting.length > 0) {
     void stop().catch(() => {})
   }

@@ -66,6 +66,7 @@ function createHarness(options = {}) {
     refreshes: [],
     turns: options.turns ?? [],
     sessionsRead: [],
+    delays: options.delays ?? {},
     autoExit: false,
   }
 
@@ -79,6 +80,9 @@ function createHarness(options = {}) {
 
   const call = async (name, ...args) => {
     calls.push([name, ...args])
+    const delayKey = name === 'settings.get' ? `settings.get:${args[0]}` : name
+    const delay = state.delays[delayKey]
+    if (typeof delay === 'number' && delay > 0) await new Promise((resolve) => setTimeout(resolve, delay))
     if (name === 'app.locale') return state.locale
     if (name === 'settings.get') return state.settings[args[0]] ?? null
     if (name === 'settings.secret') return args[0] === 'apiKey' ? state.key : null
@@ -891,6 +895,72 @@ test('切回系统朗读：用 say -f - 从标准输入读，不联网', async (
   assert.deepEqual(process.textChunks, ['你好。'])
   assert.equal(h.requests().length, 0)
   await h.exitProcess(process)
+  await waitForStatusCleared(h)
+})
+
+test('发送新消息后，收尾中的旧自动朗读不会再开始', async () => {
+  const h = createHarness({ settings: { auto: true }, delays: { 'settings.get:auto': 25 } })
+  h.pushResponse({ status: 200, text: makeSse([[1]]) })
+  await h.emit('session.output', {
+    sessionId: 's',
+    origin: 'user',
+    chunks: [{ entry: 'r1', kind: 'reply', text: '旧回复' }],
+  })
+  const turn = h.emit('session.turnEnded', {
+    session: { id: 's', title: '会话', parentId: null, archived: false },
+    outcome: 'end_turn',
+    durationMs: 1,
+  })
+  await new Promise((resolve) => setTimeout(resolve, 5))
+  await h.emit('session.beforeSend', { sessionId: 's' })
+  await turn
+  await new Promise((resolve) => setTimeout(resolve, 30))
+  assert.equal(h.state.processes.length, 0)
+  assert.equal(h.requests().length, 0)
+})
+
+test('关闭发送新消息停止朗读时，收尾中的旧自动朗读仍会开始', async () => {
+  const h = createHarness({
+    settings: { auto: true, stopOnSend: false },
+    delays: { 'settings.get:auto': 25 },
+  })
+  h.pushResponse({ status: 200, text: makeSse([[1]]) })
+  await h.emit('session.output', {
+    sessionId: 's',
+    origin: 'user',
+    chunks: [{ entry: 'r1', kind: 'reply', text: '旧回复' }],
+  })
+  const turn = h.emit('session.turnEnded', {
+    session: { id: 's', title: '会话', parentId: null, archived: false },
+    outcome: 'end_turn',
+    durationMs: 1,
+  })
+  await new Promise((resolve) => setTimeout(resolve, 5))
+  await h.emit('session.beforeSend', { sessionId: 's' })
+  await turn
+  const process = await waitForProcess(h, 0)
+  assert.equal(h.requests()[0].body.messages.at(-1).content, '来自 会话。旧回复。')
+  await h.exitProcess(process)
+  await waitForStatusCleared(h)
+})
+
+test('未设置开关时默认开启；空会话标题用未命名会话代替', async () => {
+  const h = createHarness({ settings: { auto: true, stopOnSend: null, announceTitle: null } })
+  h.pushResponse({ status: 200, text: makeSse([[1]]) })
+  await h.emit('session.output', {
+    sessionId: 's',
+    origin: 'user',
+    chunks: [{ entry: 'r1', kind: 'reply', text: '回复' }],
+  })
+  await h.emit('session.turnEnded', {
+    session: { id: 's', title: null, parentId: null, archived: false },
+    outcome: 'end_turn',
+    durationMs: 1,
+  })
+  const process = await waitForProcess(h, 0)
+  assert.equal(h.requests()[0].body.messages.at(-1).content, '来自 未命名会话。回复。')
+  await h.emit('session.beforeSend', { sessionId: 's' })
+  await waitFor(() => process.killed, 'stopOnSend default on kills playback')
   await waitForStatusCleared(h)
 })
 
