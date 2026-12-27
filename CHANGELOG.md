@@ -11,6 +11,7 @@
 ### 修复与说明
 
 - 等待提问时先等 300ms 让 `session.output` 的 250ms 批处理刷出，再从 `sessions.read({ limit: 1, tools: true })` 提取 pending 问题工具的 `input.questions`（或 `kind === 'other'` 的标题）；问题与带 `1. 2.` 编号的选项随回复一起语音播报。
+- 修复重复朗读：同一问题卡会同时存在真实提问工具（`input.questions`）与 Kettu 的 `pi-ui-*` 标题占位工具；之前两者都被拼进去，导致先读「问题+选项」、再读一遍「只有问题」。现在优先用 `input.questions`，仅在没有任何 input 问题文本时才用 `kind === 'other'` 标题兑底。
 - 同一张问题卡按 pending 工具 id / 问题文本去重，并加会话级 in-flight 锁，重复或并发的 `needsUser` 事件不会反复朗读；`turnEnded`/`beforeSend` 时清理该会话的去重记录。
 - 在问题卡出现时已消费的提问前回复不会在回合结束时重复朗读。
 - 权限保持最小：仅复用已有 `sessions.summary`、`sessions.content`，不新增权限。

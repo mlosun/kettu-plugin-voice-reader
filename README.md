@@ -99,7 +99,7 @@ Kettu 插件「AI 朗读」（清单名 `voice-reader`）：把 AI 回复交给�
 ## 工作原理
 
 1. `session.output` 按 entry 暂存每个会话的 `reply` 分片，`tool` 之后的连续 `reply` 才是最终回复，`thinking` 自动忽略；`slot.run`（消息按钮）、`action.run`（停止）、`session.turnEnded`（自动朗读）、`session.needsUser`（等待提问卡）进入同一套队列/播放流程；`session.beforeSend`（用户发送新消息）在 `stopOnSend` 开启时触发停止，并递增 `sendEpoch` 跳过于收尾中的旧自动朗读。
-2. 等待提问时（`session.needsUser` 且 `readWhenWaiting` 开启）等 300ms 让 `session.output` 批处理刷出，再用 `sessions.read({ limit: 1, tools: true })` 从 pending 工具的 `input.questions`（或 `kind === 'other'` 的标题）提取问题卡文本，选项格式化为 `1. xx；2. xx`，按 pending 工具 id 去重（同一张卡不重复读），拼接提问前的回复一起朗读；普通工具权限审批不会触发。
+2. 等待提问时（`session.needsUser` 且 `readWhenWaiting` 开启）等 300ms 让 `session.output` 批处理刷出，再用 `sessions.read({ limit: 1, tools: true })` 从 pending 工具的 `input.questions`（有 input 时忽略同卡 `pi-ui` 标题占位，避免重复读一遍只有问题的段落；没有 input 时才用 `kind === 'other'` 标题兑底）提取问题卡文本，选项格式化为 `1. xx；2. xx`，按 pending 工具 id 去重（同一张卡不重复读），拼接提问前的回复一起朗读；普通工具权限审批不会触发。
 3. 自动朗读在 `session.turnEnded` 取走并清空捕获的最终回复；开启 `announceTitle` 时先拼接「来自 会话标题。」；`readable()` 按官方 read-aloud 的规则清洗 Markdown。
 4. `splitChunks()` 分段（每段 ≤ 2000 字）；MiMo 的 `buildRequest()` 把正文放在 `role: assistant`，可选风格放 `role: user`，`audio: { format: 'pcm16', voice }`，`stream: true`。
 5. 用 `network.open` + `network.read` 读 SSE（`choices[0].delta.audio.data` 的 base64 PCM16），纯 JS 解码拼接，按 24kHz 单声道 16 位加 WAV 头。

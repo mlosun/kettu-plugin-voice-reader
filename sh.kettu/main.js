@@ -1196,26 +1196,34 @@ function pendingQuestionFromTurns(turns) {
   const last = turns[turns.length - 1]
   const tools = Array.isArray(last?.tools) ? last.tools : []
   /** @type {string[]} */
-  const lines = []
+  const inputLines = []
   /** @type {string[]} */
-  const ids = []
+  const inputIds = []
+  /** @type {string[]} */
+  const fallbackLines = []
+  /** @type {string[]} */
+  const fallbackIds = []
   for (const tool of tools) {
     if (tool.status !== 'pending' && tool.status !== 'in_progress') continue
     const fromInput = questionLinesFromInput(tool.input)
     if (fromInput.length > 0) {
-      lines.push(...fromInput)
-      ids.push(tool.id)
+      inputLines.push(...fromInput)
+      inputIds.push(tool.id)
       continue
     }
     if (tool.kind === 'other' && (tool.input === null || tool.input.trim() === '')) {
       const title = typeof tool.title === 'string' ? tool.title.trim() : ''
       if (title !== '' && !GENERIC_QUESTION_TITLE.test(title)) {
-        lines.push(title)
-        ids.push(tool.id)
+        fallbackLines.push(title)
+        fallbackIds.push(tool.id)
       }
     }
   }
-  const text = [...new Set(lines)].join('\n')
+  // 优先用带 input.questions 的真实提问工具；Kettu 会同时建一个 pi-ui 卡片的 title 占位条目，
+  // 有 input 时不能再把它的标题算进去，否则同一问题会被拼成两段重复朗读。
+  const useInput = inputLines.length > 0
+  const text = [...new Set(useInput ? inputLines : fallbackLines)].join('\n')
+  const ids = useInput ? inputIds : fallbackIds
   return { text, key: text === '' ? '' : ids.length > 0 ? ids.join(',') : text }
 }
 

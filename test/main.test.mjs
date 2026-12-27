@@ -696,6 +696,43 @@ test('questionTextFromTurns：无 input 时读 kind=other 的标题，忽略普�
   )
 })
 
+test('questionTextFromTurns：有 input.questions 时忽略同卡 pi-ui 标题占位，避免重复', () => {
+  const { questionTextFromTurns } = createHarness().plugin.__internals
+  const turns = [
+    {
+      number: 1,
+      agent: 'pi',
+      user: 'u',
+      assistant: '',
+      tools: [
+        {
+          id: 'call-1',
+          title: '你更喜欢哪个颜色？',
+          kind: 'other',
+          status: 'pending',
+          input: JSON.stringify({
+            questions: [{ question: '你更喜欢哪个颜色？', options: [{ label: '红色' }, { label: '蓝色' }] }],
+          }),
+          output: '',
+          inputChars: 1,
+          outputChars: 0,
+        },
+        {
+          id: 'pi-ui-1',
+          title: '你更喜欢哪个颜色？',
+          kind: 'other',
+          status: 'pending',
+          input: null,
+          output: '',
+          inputChars: 0,
+          outputChars: 0,
+        },
+      ],
+    },
+  ]
+  assert.equal(questionTextFromTurns(turns), '你更喜欢哪个颜色？选项：1. 红色；2. 蓝色。')
+})
+
 test('AI 等待回复时朗读提问前的说明和问题卡（含选项）', async () => {
   const h = createHarness({ settings: { auto: true } })
   h.pushResponse({ status: 200, text: makeSse([[1]]) })
