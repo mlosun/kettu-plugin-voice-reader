@@ -1179,11 +1179,44 @@ function questionLinesFromInput(input) {
       lines.push(question)
     } else {
       const spacer = /[。！？!?；;：:]$/.test(question) ? '' : '。'
-      lines.push(`${question}${spacer}选项：${options.join('、')}。`)
+      const numbered = options.map((label, index) => `${index + 1}. ${label}`).join('；')
+      lines.push(`${question}${spacer}选项：${numbered}。`)
     }
   }
   if (lines.length === 0 && typeof root.question === 'string' && root.question.trim() !== '') lines.push(root.question.trim())
   return lines
+}
+
+/**
+ * 从最后一轮 pending 的工具调用里找出问题卡文本与缓存的去重 key。
+ * @param {import('../index').SessionTurn[]} turns
+ * @returns {{ text: string, key: string }}
+ */
+function pendingQuestionFromTurns(turns) {
+  const last = turns[turns.length - 1]
+  const tools = Array.isArray(last?.tools) ? last.tools : []
+  /** @type {string[]} */
+  const lines = []
+  /** @type {string[]} */
+  const ids = []
+  for (const tool of tools) {
+    if (tool.status !== 'pending' && tool.status !== 'in_progress') continue
+    const fromInput = questionLinesFromInput(tool.input)
+    if (fromInput.length > 0) {
+      lines.push(...fromInput)
+      ids.push(tool.id)
+      continue
+    }
+    if (tool.kind === 'other' && (tool.input === null || tool.input.trim() === '')) {
+      const title = typeof tool.title === 'string' ? tool.title.trim() : ''
+      if (title !== '' && !GENERIC_QUESTION_TITLE.test(title)) {
+        lines.push(title)
+        ids.push(tool.id)
+      }
+    }
+  }
+  const text = [...new Set(lines)].join('\n')
+  return { text, key: text === '' ? '' : ids.length > 0 ? ids.join(',') : text }
 }
 
 /**
@@ -1192,36 +1225,20 @@ function questionLinesFromInput(input) {
  * @returns {string}
  */
 function questionTextFromTurns(turns) {
-  const last = turns[turns.length - 1]
-  const tools = Array.isArray(last?.tools) ? last.tools : []
-  /** @type {string[]} */
-  const lines = []
-  for (const tool of tools) {
-    if (tool.status !== 'pending' && tool.status !== 'in_progress') continue
-    const fromInput = questionLinesFromInput(tool.input)
-    if (fromInput.length > 0) {
-      lines.push(...fromInput)
-      continue
-    }
-    if (tool.kind === 'other' && (tool.input === null || tool.input.trim() === '')) {
-      const title = typeof tool.title === 'string' ? tool.title.trim() : ''
-      if (title !== '' && !GENERIC_QUESTION_TITLE.test(title)) lines.push(title)
-    }
-  }
-  return [...new Set(lines)].join('\n')
+  return pendingQuestionFromTurns(turns).text
 }
 
 /**
- * 读取会话当前等待中的问题卡文本；读不到或不是问题时返回空。
+ * 读取会话当前等待中的问题卡文本与去重 key；读不到或不是问题时返回空。
  * @param {string} sessionId
- * @returns {Promise<string>}
+ * @returns {Promise<{ text: string, key: string }>}
  */
-async function pendingQuestionText(sessionId) {
+async function pendingQuestion(sessionId) {
   try {
     const { turns } = await kettu.call('sessions.read', { id: sessionId, limit: 1, tools: true })
-    return questionTextFromTurns(turns)
+    return pendingQuestionFromTurns(turns)
   } catch {
-    return ''
+    return { text: '', key: '' }
   }
 }
 
@@ -1257,11 +1274,15 @@ async function queueAutoReply(session, reply, epoch) {
 
 kettu.on('session.turnEnded', async ({ session, outcome }) => {
   const epoch = sendEpoch
+  lastWaitingRead.delete(session.id)
   const reply = takeCapturedReply(session.id)
   if (outcome !== 'end_turn' || session.parentId || session.archived) return
   if (!(await kettu.call('settings.get', 'auto'))) return
   await queueAutoReply(session, reply, epoch)
 })
+
+/** 已朗读过的等待问题 key，避免同一次提问卡因重复事件被反复朗读。 */
+const lastWaitingRead = new Map()
 
 kettu.on('session.needsUser', async ({ session, reason }) => {
   if (reason !== 'permission' || session.parentId || session.archived) return
@@ -1270,17 +1291,20 @@ kettu.on('session.needsUser', async ({ session, reason }) => {
   const epoch = sendEpoch
   await new Promise((resolve) => setTimeout(() => resolve(undefined), WAIT_OUTPUT_SETTLE_MS))
   if (epoch !== sendEpoch) return
-  const question = (await pendingQuestionText(session.id)).trim()
-  if (question === '') return
+  const question = await pendingQuestion(session.id)
+  if (question.text === '') return
+  if (lastWaitingRead.get(session.id) === question.key) return
   if (epoch !== sendEpoch) return
+  lastWaitingRead.set(session.id, question.key)
   const reply = takeCapturedReply(session.id).trim()
-  const combined = reply !== '' && !question.includes(reply) ? `${reply}\n\n${question}` : question
+  const combined = reply !== '' && !question.text.includes(reply) ? `${reply}\n\n${question.text}` : question.text
   await queueAutoReply(session, combined, epoch)
 })
 
-kettu.on('session.beforeSend', async () => {
+kettu.on('session.beforeSend', async ({ sessionId }) => {
   if (!(await stopOnSendEnabled())) return
   sendEpoch += 1
+  if (typeof sessionId === 'string') lastWaitingRead.delete(sessionId)
   if (playingJob !== null || currentRun !== null || waiting.length > 0) {
     void stop().catch(() => {})
   }

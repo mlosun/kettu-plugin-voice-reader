@@ -674,7 +674,7 @@ test('questionTextFromTurns：从 input.questions 提取问题与选项', () => 
       ],
     },
   ]
-  assert.equal(questionTextFromTurns(turns), '你更喜欢哪个颜色？选项：红色、蓝色。\n要做几个？')
+  assert.equal(questionTextFromTurns(turns), '你更喜欢哪个颜色？选项：1. 红色；2. 蓝色。\n要做几个？')
 })
 
 test('questionTextFromTurns：无 input 时读 kind=other 的标题，忽略普通工具审批', () => {
@@ -734,11 +734,51 @@ test('AI 等待回复时朗读提问前的说明和问题卡（含选项）', as
   const p0 = await waitForProcess(h, 0)
   await waitFor(() => h.requests().length === 2, 'two question chunks requested')
   const contents = h.requests().map((request) => request.body.messages.at(-1).content)
-  assert.deepEqual(contents, ['来自 会话。我先确认一下。', '你更喜欢哪个颜色？选项：红色、蓝色。'])
+  assert.deepEqual(contents, ['来自 会话。我先确认一下。', '你更喜欢哪个颜色？选项：1. 红色；2. 蓝色。'])
   await h.exitProcess(p0)
   const p1 = await waitForProcess(h, 1)
   await h.exitProcess(p1)
   await waitForStatusCleared(h)
+})
+
+test('同一张问题卡的重复 needsUser 事件不会重复朗读', async () => {
+  const h = createHarness({ settings: { auto: true } })
+  h.pushResponse({ status: 200, text: makeSse([[1]]) })
+  h.state.turns = [
+    {
+      number: 1,
+      agent: 'pi',
+      user: 'u',
+      assistant: '',
+      tools: [
+        {
+          id: 'q1',
+          title: '要继续吗？',
+          kind: 'other',
+          status: 'pending',
+          input: JSON.stringify({ questions: [{ question: '要继续吗？' }] }),
+          output: '',
+          inputChars: 1,
+          outputChars: 0,
+        },
+      ],
+    },
+  ]
+  const need = () =>
+    h.emit('session.needsUser', {
+      session: { id: 's', title: '会话', parentId: null, archived: false, state: 'awaiting_permission', doing: null },
+      reason: 'permission',
+    })
+  await need()
+  const p0 = await waitForProcess(h, 0)
+  await need()
+  assert.equal(h.state.processes.length, 1)
+  assert.equal(h.requests().length, 1)
+  await h.exitProcess(p0)
+  await waitForStatusCleared(h)
+  await new Promise((resolve) => setTimeout(resolve, 20))
+  assert.equal(h.state.processes.length, 1)
+  assert.equal(h.state.toasts.length, 0)
 })
 
 test('关闭等待回复朗读时，问题卡不触发朗读', async () => {
