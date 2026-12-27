@@ -89,6 +89,7 @@ const TEXT = {
     voice: 'Voice',
     auto: 'Auto read new replies',
     announceTitle: 'Announce the session title when auto-reading',
+    readWhenWaiting: 'Read when AI waits for my reply',
     stopOnSend: 'Stop reading when I send a message',
     on: 'On',
     off: 'Off',
@@ -139,6 +140,7 @@ const TEXT = {
     voice: '音色',
     auto: '自动朗读新回复',
     announceTitle: '自动朗读时播报会话标题',
+    readWhenWaiting: 'AI 等待我回复时朗读',
     stopOnSend: '发送新消息时停止朗读',
     on: '开',
     off: '关',
@@ -601,6 +603,11 @@ async function stopOnSendEnabled() {
 /** 默认开启：自动朗读前先报会话标题，方便分辨哪个会话在说话。 @returns {Promise<boolean>} */
 async function announceTitleEnabled() {
   return (await kettu.call('settings.get', 'announceTitle')) !== false
+}
+
+/** 默认开启：AI 弹出问题卡等待回复时，先读它说的话和问题卡文本。 @returns {Promise<boolean>} */
+async function readWhenWaitingEnabled() {
+  return (await kettu.call('settings.get', 'readWhenWaiting')) !== false
 }
 
 /** @returns {Promise<PluginLocale>} */
@@ -1115,11 +1122,116 @@ function takeCapturedReply(sessionId) {
 
 kettu.on('session.output', captureOutput)
 
-kettu.on('session.turnEnded', async ({ session, outcome }) => {
-  const epoch = sendEpoch
-  const reply = takeCapturedReply(session.id)
-  if (outcome !== 'end_turn' || session.parentId || session.archived) return
-  if (!(await kettu.call('settings.get', 'auto'))) return
+/** 等 session.output 的 250ms 批处理刷出，再取提问前的回复文本。 */
+const WAIT_OUTPUT_SETTLE_MS = 300
+/** 问题卡的通用标题（没拿到具体问题时不必读这些）。 */
+const GENERIC_QUESTION_TITLE = /^(?:ask(?:\s+the)?\s+user(?:\s+a)?\s+question|request_user_input(?:_async)?|ask|提问|询问用户|向用户提问)$/i
+
+/**
+ * 从工具调用 input 中提取问题卡的问题与选项。
+ * @param {unknown} input
+ * @returns {string[]}
+ */
+function questionLinesFromInput(input) {
+  if (typeof input !== 'string' || input.trim() === '') return []
+  let parsed
+  try {
+    parsed = JSON.parse(input)
+  } catch {
+    return []
+  }
+  const root = rec(parsed)
+  if (!root) return []
+  const list = Array.isArray(root.questions) ? root.questions : []
+  /** @type {string[]} */
+  const lines = []
+  for (const item of list) {
+    if (typeof item === 'string') {
+      if (item.trim() !== '') lines.push(item.trim())
+      continue
+    }
+    const entry = rec(item)
+    if (!entry) continue
+    const question =
+      typeof entry.question === 'string'
+        ? entry.question.trim()
+        : typeof entry.title === 'string'
+          ? entry.title.trim()
+          : typeof entry.header === 'string'
+            ? entry.header.trim()
+            : ''
+    if (question === '') continue
+    /** @type {string[]} */
+    const options = []
+    if (Array.isArray(entry.options)) {
+      for (const option of entry.options) {
+        if (typeof option === 'string') {
+          if (option.trim() !== '') options.push(option.trim())
+          continue
+        }
+        const record = rec(option)
+        if (!record) continue
+        const label = typeof record.label === 'string' ? record.label.trim() : typeof record.name === 'string' ? record.name.trim() : typeof record.title === 'string' ? record.title.trim() : ''
+        if (label !== '') options.push(label)
+      }
+    }
+    if (options.length === 0) {
+      lines.push(question)
+    } else {
+      const spacer = /[。！？!?；;：:]$/.test(question) ? '' : '。'
+      lines.push(`${question}${spacer}选项：${options.join('、')}。`)
+    }
+  }
+  if (lines.length === 0 && typeof root.question === 'string' && root.question.trim() !== '') lines.push(root.question.trim())
+  return lines
+}
+
+/**
+ * 从最后一轮 pending 的工具调用里找出问题卡文本（兼容 input.questions 与 title 两种形态）。
+ * @param {import('../index').SessionTurn[]} turns
+ * @returns {string}
+ */
+function questionTextFromTurns(turns) {
+  const last = turns[turns.length - 1]
+  const tools = Array.isArray(last?.tools) ? last.tools : []
+  /** @type {string[]} */
+  const lines = []
+  for (const tool of tools) {
+    if (tool.status !== 'pending' && tool.status !== 'in_progress') continue
+    const fromInput = questionLinesFromInput(tool.input)
+    if (fromInput.length > 0) {
+      lines.push(...fromInput)
+      continue
+    }
+    if (tool.kind === 'other' && (tool.input === null || tool.input.trim() === '')) {
+      const title = typeof tool.title === 'string' ? tool.title.trim() : ''
+      if (title !== '' && !GENERIC_QUESTION_TITLE.test(title)) lines.push(title)
+    }
+  }
+  return [...new Set(lines)].join('\n')
+}
+
+/**
+ * 读取会话当前等待中的问题卡文本；读不到或不是问题时返回空。
+ * @param {string} sessionId
+ * @returns {Promise<string>}
+ */
+async function pendingQuestionText(sessionId) {
+  try {
+    const { turns } = await kettu.call('sessions.read', { id: sessionId, limit: 1, tools: true })
+    return questionTextFromTurns(turns)
+  } catch {
+    return ''
+  }
+}
+
+/**
+ * 把一条自动朗读文本放进同一套播放/排队流程。
+ * @param {{ id: string, title: string | null, parentId: string | null, archived: boolean }} session
+ * @param {string} reply
+ * @param {number} epoch
+ */
+async function queueAutoReply(session, reply, epoch) {
   const { text, code } = readable(reply)
   if (!text && !code) return
   const say = words(await localeOf())
@@ -1141,6 +1253,29 @@ kettu.on('session.turnEnded', async ({ session, outcome }) => {
   if (waiting.length >= MOST_WAITING) return
   waiting.push({ text: spoken, about })
   await show()
+}
+
+kettu.on('session.turnEnded', async ({ session, outcome }) => {
+  const epoch = sendEpoch
+  const reply = takeCapturedReply(session.id)
+  if (outcome !== 'end_turn' || session.parentId || session.archived) return
+  if (!(await kettu.call('settings.get', 'auto'))) return
+  await queueAutoReply(session, reply, epoch)
+})
+
+kettu.on('session.needsUser', async ({ session, reason }) => {
+  if (reason !== 'permission' || session.parentId || session.archived) return
+  if (!(await kettu.call('settings.get', 'auto'))) return
+  if (!(await readWhenWaitingEnabled())) return
+  const epoch = sendEpoch
+  await new Promise((resolve) => setTimeout(() => resolve(undefined), WAIT_OUTPUT_SETTLE_MS))
+  if (epoch !== sendEpoch) return
+  const question = (await pendingQuestionText(session.id)).trim()
+  if (question === '') return
+  if (epoch !== sendEpoch) return
+  const reply = takeCapturedReply(session.id).trim()
+  const combined = reply !== '' && !question.includes(reply) ? `${reply}\n\n${question}` : question
+  await queueAutoReply(session, combined, epoch)
 })
 
 kettu.on('session.beforeSend', async () => {
@@ -1159,6 +1294,7 @@ kettu.on('settings.changed', async ({ key }) => {
     key === 'voice' ||
     key === 'auto' ||
     key === 'announceTitle' ||
+    key === 'readWhenWaiting' ||
     key === 'stopOnSend'
   ) {
     await kettu.call('views.refresh', { view: 'voices' })
@@ -1172,6 +1308,7 @@ kettu.on('view.data', async ({ view, locale }) => {
   const voice = await voiceOf()
   const auto = Boolean(await kettu.call('settings.get', 'auto'))
   const announceTitle = await announceTitleEnabled()
+  const readWhenWaiting = await readWhenWaitingEnabled()
   const stopOnSend = await stopOnSendEnabled()
   const keySet = await hasKey()
   /** @type {ViewBadge[]} */
@@ -1208,6 +1345,12 @@ kettu.on('view.data', async ({ view, locale }) => {
       id: 'status-announce',
       title: say('announceTitle'),
       end: announceTitle ? say('on') : say('off'),
+      group: 'status',
+    },
+    {
+      id: 'status-read-waiting',
+      title: say('readWhenWaiting'),
+      end: readWhenWaiting ? say('on') : say('off'),
       group: 'status',
     },
     {
@@ -1278,4 +1421,5 @@ exports.__internals = {
   wavBytes,
   buildRequest,
   httpErrorMessage,
+  questionTextFromTurns,
 }

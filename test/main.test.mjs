@@ -54,7 +54,7 @@ function createHarness(options = {}) {
   const calls = []
   const state = {
     locale: options.locale ?? 'zh-CN',
-    settings: { engine: 'mimo', voice: '冰糖', style: '', auto: false, announceTitle: true, stopOnSend: true, ...options.settings },
+    settings: { engine: 'mimo', voice: '冰糖', style: '', auto: false, announceTitle: true, readWhenWaiting: true, stopOnSend: true, ...options.settings },
     key: options.key === undefined ? KEY : options.key,
     openQueue: [],
     handles: new Map(),
@@ -647,6 +647,165 @@ test('自动朗读：开关关闭、失败回合、子会话、已归档都不�
   assert.equal(h.state.sessionsRead.length, 0)
 })
 
+test('questionTextFromTurns：从 input.questions 提取问题与选项', () => {
+  const { questionTextFromTurns } = createHarness().plugin.__internals
+  const turns = [
+    {
+      number: 1,
+      agent: 'pi',
+      user: 'u',
+      assistant: '',
+      tools: [
+        {
+          id: 'q1',
+          title: '你更喜欢哪个颜色？',
+          kind: 'other',
+          status: 'pending',
+          input: JSON.stringify({
+            questions: [
+              { question: '你更喜欢哪个颜色？', options: [{ label: '红色' }, { label: '蓝色' }] },
+              { question: '要做几个？' },
+            ],
+          }),
+          output: '',
+          inputChars: 1,
+          outputChars: 0,
+        },
+      ],
+    },
+  ]
+  assert.equal(questionTextFromTurns(turns), '你更喜欢哪个颜色？选项：红色、蓝色。\n要做几个？')
+})
+
+test('questionTextFromTurns：无 input 时读 kind=other 的标题，忽略普通工具审批', () => {
+  const { questionTextFromTurns } = createHarness().plugin.__internals
+  const turn = (tool) => [{ number: 1, agent: 'pi', user: 'u', assistant: '', tools: [tool] }]
+  const base = { id: 't', status: 'pending', output: '', inputChars: 0, outputChars: 0 }
+  assert.equal(
+    questionTextFromTurns(turn({ ...base, title: '要继续吗？', kind: 'other', input: null })),
+    '要继续吗？',
+  )
+  assert.equal(
+    questionTextFromTurns(turn({ ...base, title: 'Run command', kind: 'execute', input: JSON.stringify({ command: 'ls' }) })),
+    '',
+  )
+  assert.equal(questionTextFromTurns(turn({ ...base, title: 'Ask user question', kind: 'other', input: null })), '')
+  assert.equal(
+    questionTextFromTurns(turn({ ...base, title: '已完成的问题', kind: 'other', status: 'completed', input: null })),
+    '',
+  )
+})
+
+test('AI 等待回复时朗读提问前的说明和问题卡（含选项）', async () => {
+  const h = createHarness({ settings: { auto: true } })
+  h.pushResponse({ status: 200, text: makeSse([[1]]) })
+  h.pushResponse({ status: 200, text: makeSse([[2]]) })
+  h.state.turns = [
+    {
+      number: 1,
+      agent: 'pi',
+      user: 'u',
+      assistant: '',
+      tools: [
+        {
+          id: 'q1',
+          title: '你更喜欢哪个颜色？',
+          kind: 'other',
+          status: 'pending',
+          input: JSON.stringify({
+            questions: [{ question: '你更喜欢哪个颜色？', options: [{ label: '红色' }, { label: '蓝色' }] }],
+          }),
+          output: '',
+          inputChars: 1,
+          outputChars: 0,
+        },
+      ],
+    },
+  ]
+  await h.emit('session.output', {
+    sessionId: 's',
+    origin: 'user',
+    chunks: [{ entry: 'r1', kind: 'reply', text: '我先确认一下。' }],
+  })
+  await h.emit('session.needsUser', {
+    session: { id: 's', title: '会话', parentId: null, archived: false, state: 'awaiting_permission', doing: null },
+    reason: 'permission',
+  })
+  const p0 = await waitForProcess(h, 0)
+  await waitFor(() => h.requests().length === 2, 'two question chunks requested')
+  const contents = h.requests().map((request) => request.body.messages.at(-1).content)
+  assert.deepEqual(contents, ['来自 会话。我先确认一下。', '你更喜欢哪个颜色？选项：红色、蓝色。'])
+  await h.exitProcess(p0)
+  const p1 = await waitForProcess(h, 1)
+  await h.exitProcess(p1)
+  await waitForStatusCleared(h)
+})
+
+test('关闭等待回复朗读时，问题卡不触发朗读', async () => {
+  const h = createHarness({ settings: { auto: true, readWhenWaiting: false } })
+  h.state.turns = [
+    {
+      number: 1,
+      agent: 'pi',
+      user: 'u',
+      assistant: '',
+      tools: [
+        { id: 'q1', title: '要继续吗？', kind: 'other', status: 'pending', input: null, output: '', inputChars: 0, outputChars: 0 },
+      ],
+    },
+  ]
+  await h.emit('session.output', {
+    sessionId: 's',
+    origin: 'user',
+    chunks: [{ entry: 'r1', kind: 'reply', text: '等我确认。' }],
+  })
+  await h.emit('session.needsUser', {
+    session: { id: 's', title: '会话', parentId: null, archived: false, state: 'awaiting_permission', doing: null },
+    reason: 'permission',
+  })
+  await new Promise((resolve) => setTimeout(resolve, 20))
+  assert.equal(h.state.processes.length, 0)
+  assert.equal(h.requests().length, 0)
+  assert.equal(h.state.sessionsRead.length, 0)
+})
+
+test('普通工具权限等待不读成问题卡', async () => {
+  const h = createHarness({ settings: { auto: true } })
+  h.state.turns = [
+    {
+      number: 1,
+      agent: 'pi',
+      user: 'u',
+      assistant: '',
+      tools: [
+        {
+          id: 't1',
+          title: 'Run command',
+          kind: 'execute',
+          status: 'pending',
+          input: JSON.stringify({ command: 'ls' }),
+          output: '',
+          inputChars: 1,
+          outputChars: 0,
+        },
+      ],
+    },
+  ]
+  await h.emit('session.output', {
+    sessionId: 's',
+    origin: 'user',
+    chunks: [{ entry: 'r1', kind: 'reply', text: '我准备执行命令。' }],
+  })
+  await h.emit('session.needsUser', {
+    session: { id: 's', title: '会话', parentId: null, archived: false, state: 'awaiting_permission', doing: null },
+    reason: 'permission',
+  })
+  await new Promise((resolve) => setTimeout(resolve, 20))
+  assert.equal(h.state.processes.length, 0)
+  assert.equal(h.requests().length, 0)
+  assert.equal(h.state.sessionsRead.length, 1)
+})
+
 test('正在朗读时另一会话新回复只排队，不会同时播放叠音', async () => {
   const h = createHarness({ settings: { auto: true } })
   h.pushResponse({ status: 200, text: makeSse([[1]]) })
@@ -1029,7 +1188,7 @@ test('修改音色设置会停止当前朗读并刷新声音页', async () => {
 test('view.data：展示状态与 8 个 MiMo 音色、兜底系统声音', async () => {
   const h = createHarness({ settings: { voice: '茉莉', auto: true } })
   const view = await h.emit('view.data', { view: 'voices', locale: 'zh-CN', params: {} })
-  assert.equal(view.rows.filter((row) => row.group === 'status').length, 6)
+  assert.equal(view.rows.filter((row) => row.group === 'status').length, 7)
   assert.equal(view.rows.filter((row) => row.group === 'mimo').length, 8)
   assert.equal(view.rows.filter((row) => row.group === 'system').length, 1)
   assert.deepEqual(view.groups.map((group) => group.id), ['status', 'mimo', 'system'])
@@ -1041,6 +1200,8 @@ test('view.data：展示状态与 8 个 MiMo 音色、兜底系统声音', async
   assert.equal(stopRow.end, '开')
   const announceRow = view.rows.find((row) => row.id === 'status-announce')
   assert.equal(announceRow.end, '开')
+  const waitingRow = view.rows.find((row) => row.id === 'status-read-waiting')
+  assert.equal(waitingRow.end, '开')
   const jasmine = view.rows.find((row) => row.id === 'mimo:茉莉')
   assert.deepEqual(jasmine.badges, [{ text: '使用中', tone: 'success' }])
   assert.equal(jasmine.subtitle, '中文 · 女声')

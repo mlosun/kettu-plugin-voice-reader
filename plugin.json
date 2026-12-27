@@ -2,7 +2,7 @@
   "$schema": "https://agent-plugins.org/schemas/1.1.0/plugin.schema.json",
   "name": "voice-reader",
   "displayName": "AI 朗读",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "description": "用小米 MiMo TTS 朗读 AI 回复；文本发往小米，限时免费。",
   "license": "MIT",
   "author": {
@@ -45,7 +45,8 @@
       "events": [
         "session.turnEnded",
         "session.beforeSend",
-        "session.output"
+        "session.output",
+        "session.needsUser"
       ],
       "settings": [
         {
@@ -207,6 +208,19 @@
           "description": {
             "zh-CN": "开启后，自动朗读回复前会先读出该回复所属的会话标题，便于多个会话同时工作时分辨声音来自哪条会话（默认开启）。",
             "en": "When on, each auto-read reply starts with the session title, so you can tell which session is speaking when several are active (on by default)."
+          },
+          "default": true
+        },
+        {
+          "key": "readWhenWaiting",
+          "type": "boolean",
+          "title": {
+            "zh-CN": "AI 等待我回复时朗读",
+            "en": "Read when AI waits for my reply"
+          },
+          "description": {
+            "zh-CN": "开启后，AI 弹出提问/选题卡停住等你回复时，会先朗读它此前写出的说明和问题卡文本（含选项）；普通工具权限审批不会误读（默认开启）。",
+            "en": "When on, if AI pauses with a question card waiting for your reply, reads its preceding text and the question card text (including options) first; plain tool approval waits are ignored (on by default)."
           },
           "default": true
         },
