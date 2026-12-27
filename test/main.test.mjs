@@ -741,7 +741,7 @@ test('AI 等待回复时朗读提问前的说明和问题卡（含选项）', as
   await waitForStatusCleared(h)
 })
 
-test('同一张问题卡的重复 needsUser 事件不会重复朗读', async () => {
+test('同一张问题卡的重复或并发 needsUser 事件都只朗读一次', async () => {
   const h = createHarness({ settings: { auto: true } })
   h.pushResponse({ status: 200, text: makeSse([[1]]) })
   h.state.turns = [
@@ -769,7 +769,7 @@ test('同一张问题卡的重复 needsUser 事件不会重复朗读', async () 
       session: { id: 's', title: '会话', parentId: null, archived: false, state: 'awaiting_permission', doing: null },
       reason: 'permission',
     })
-  await need()
+  await Promise.all([need(), need()])
   const p0 = await waitForProcess(h, 0)
   await need()
   assert.equal(h.state.processes.length, 1)

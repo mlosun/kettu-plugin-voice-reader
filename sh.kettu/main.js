@@ -1281,24 +1281,33 @@ kettu.on('session.turnEnded', async ({ session, outcome }) => {
   await queueAutoReply(session, reply, epoch)
 })
 
-/** 已朗读过的等待问题 key，避免同一次提问卡因重复事件被反复朗读。 */
+/** 已朗读过的等待问题，避免同一次提问卡因重复/并发事件被反复朗读。 */
 const lastWaitingRead = new Map()
+/** 正在处理 needsUser 的会话，防止并发重复事件同时通过检查。 */
+const waitingInFlight = new Set()
 
 kettu.on('session.needsUser', async ({ session, reason }) => {
   if (reason !== 'permission' || session.parentId || session.archived) return
-  if (!(await kettu.call('settings.get', 'auto'))) return
-  if (!(await readWhenWaitingEnabled())) return
-  const epoch = sendEpoch
-  await new Promise((resolve) => setTimeout(() => resolve(undefined), WAIT_OUTPUT_SETTLE_MS))
-  if (epoch !== sendEpoch) return
-  const question = await pendingQuestion(session.id)
-  if (question.text === '') return
-  if (lastWaitingRead.get(session.id) === question.key) return
-  if (epoch !== sendEpoch) return
-  lastWaitingRead.set(session.id, question.key)
-  const reply = takeCapturedReply(session.id).trim()
-  const combined = reply !== '' && !question.text.includes(reply) ? `${reply}\n\n${question.text}` : question.text
-  await queueAutoReply(session, combined, epoch)
+  if (waitingInFlight.has(session.id)) return
+  waitingInFlight.add(session.id)
+  try {
+    if (!(await kettu.call('settings.get', 'auto'))) return
+    if (!(await readWhenWaitingEnabled())) return
+    const epoch = sendEpoch
+    await new Promise((resolve) => setTimeout(() => resolve(undefined), WAIT_OUTPUT_SETTLE_MS))
+    if (epoch !== sendEpoch) return
+    const question = await pendingQuestion(session.id)
+    if (question.text === '') return
+    const seen = lastWaitingRead.get(session.id)
+    if (seen && (seen.key === question.key || seen.text === question.text)) return
+    if (epoch !== sendEpoch) return
+    lastWaitingRead.set(session.id, question)
+    const reply = takeCapturedReply(session.id).trim()
+    const combined = reply !== '' && !question.text.includes(reply) ? `${reply}\n\n${question.text}` : question.text
+    await queueAutoReply(session, combined, epoch)
+  } finally {
+    waitingInFlight.delete(session.id)
+  }
 })
 
 kettu.on('session.beforeSend', async ({ sessionId }) => {

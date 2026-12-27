@@ -31,6 +31,6 @@ npm run typecheck
 - 自动朗读只读 `session.output` 中 `kind === 'reply'` 的最终回复分片（`tool` 会重置连续回复，`thinking` 忽略）；不要用 `sessions.read` 的 `assistant` 直接朗读，其中会包含工具/命令步骤。
 - 自动朗读默认先播报会话标题（`announceTitle` 缺省/null 都按开启）；标题与回复一起作为 `assistant` 文本发给 TTS。会话标题为空时用「未命名会话」代替。
 - Kettu 0.1.109 不支持动态改 `message.action` 按钮图标；朗读态用 `statusbar.item`（id `speaking`，图标 `stop.svg`、文案「停止朗读」）提示并可点击停止。
-- AI 等待回复时朗读由 `session.needsUser` 触发（默认开启 `readWhenWaiting`）；需等 300ms 让 `session.output` 刷出，再用 `sessions.read({ limit: 1, tools: true })` 从 pending 工具的 `input.questions`／`title` 提取问题卡；选项带 `1.` 编号；普通工具权限审批必须忽略，避免误读命令。用 `lastWaitingRead` 按 pending 工具 id 去重，避免同一张问题卡因重复 `needsUser` 事件反复朗读；`turnEnded` 和 `beforeSend` 时清掉该会话记录。
+- AI 等待回复时朗读由 `session.needsUser` 触发（默认开启 `readWhenWaiting`）；需等 300ms 让 `session.output` 刷出，再用 `sessions.read({ limit: 1, tools: true })` 从 pending 工具的 `input.questions`／`title` 提取问题卡；选项带 `1.` 编号；普通工具权限审批必须忽略，避免误读命令。用 `lastWaitingRead`（pending 工具 id 或问题文本）和 `waitingInFlight` 会话锁去重，避免重复或并发的 `needsUser` 事件反复朗读；`turnEnded` 和 `beforeSend` 时清掉该会话记录。
 - 同一时间只允许一个播放任务（`playingJob` / `currentRun`）；已有朗读时其他会话的 `session.turnEnded` 自动回复只进 `waiting` 队列，不启动第二个进程，不能改成并行播放。
 - 第一版只换音色，不做 LLM 改写；未来接其他 TTS 时复用清洗/分段/队列骨架，新增 `synthXxx` 返回 PCM 字节。
